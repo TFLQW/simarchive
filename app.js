@@ -191,9 +191,11 @@ function renderFiles() {
   $("#file-count").textContent = visible.length;
   $("#empty").hidden = visible.length > 0;
   $("#empty-title").textContent = query ? "No matching files" : "No files yet";
-  $("#empty-description").textContent = query ? "Try a different file name." : folders.length ? "Select a folder and upload a simulation." : "Create a folder and upload your first simulation.";
-  $("#empty-action").hidden = Boolean(query);
-  $("#empty-action").textContent = selectedFolder ? "＋ New subfolder" : folders.length ? "＋ Upload files" : "＋ New folder";
+  $("#empty-description").textContent = query ? "Try a different file name." : selectedFolder ? "Add a file or create a subfolder to get started." : "Create a folder and upload your first simulation.";
+  $("#empty-actions").hidden = Boolean(query);
+  $("#empty-new-file").hidden = !selectedFolder || Boolean(query);
+  $("#empty-new-subfolder").hidden = !selectedFolder || Boolean(query);
+  $("#empty-new-folder").hidden = Boolean(selectedFolder) || Boolean(query);
   for (const file of visible) {
     const card = element("article", "card");
     card.draggable = true;
@@ -396,7 +398,9 @@ $("#auth-form").addEventListener("submit", async (event) => {
 });
 $("#new-folder").addEventListener("click", () => createFolder(selectedFolder));
 $("#upload-button").addEventListener("click", chooseFiles);
-$("#empty-action").addEventListener("click", () => selectedFolder ? createFolder() : folders.length ? chooseFiles() : createFolder());
+$("#empty-new-file").addEventListener("click", chooseFiles);
+$("#empty-new-subfolder").addEventListener("click", () => createFolder(selectedFolder));
+$("#empty-new-folder").addEventListener("click", () => createFolder(null));
 $("#file-input").addEventListener("change", upload);
 $("#search").addEventListener("input", renderFiles);
 const contentDropTarget = $(".content");
