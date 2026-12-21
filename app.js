@@ -14,6 +14,7 @@ let head = "";
 let selectedFolder = null;
 let previewFile = null;
 let busy = false;
+let draggedFile = null;
 
 function encodedPath(path) { return path.split("/").map(encodeURIComponent).join("/"); }
 function rawUrl(path) { return `https://raw.githubusercontent.com/${owner}/${repo}/${head}/${encodedPath(path)}`; }
@@ -32,10 +33,54 @@ async function api(path, options = {}) {
 }
 
 function showError(error) {
+  $("#message").classList.remove("message-success");
   $("#message").textContent = `Operation failed: ${error.message || String(error)}`;
   $("#message").hidden = false;
 }
 function clearError() { $("#message").hidden = true; }
+function showStatus(message) {
+  $("#message").classList.add("message-success");
+  $("#message").textContent = message;
+  $("#message").hidden = false;
+}
+function isFileDrag(event) {
+  return draggedFile !== null || Array.from(event.dataTransfer.types).includes("Files");
+}
+function clearDropHighlights() {
+  document.querySelectorAll(".drop-target").forEach((node) => node.classList.remove("drop-target"));
+}
+function enableDropTarget(node, folderId) {
+  node.addEventListener("dragover", (event) => {
+    if (!isFileDrag(event)) return;
+    event.preventDefault();
+    event.stopPropagation();
+    event.dataTransfer.dropEffect = draggedFile ? "move" : "copy";
+    clearDropHighlights();
+    node.classList.add("drop-target");
+  });
+  node.addEventListener("dragleave", (event) => {
+    if (!node.contains(event.relatedTarget)) node.classList.remove("drop-target");
+  });
+  node.addEventListener("drop", (event) => {
+    if (!isFileDrag(event)) return;
+    event.preventDefault();
+    event.stopPropagation();
+    clearDropHighlights();
+    if (busy) { showError(new Error("Please wait for the current operation to finish.")); return; }
+    if (draggedFile) {
+      const file = draggedFile;
+      draggedFile = null;
+      moveFile(file, folderId);
+      return;
+    }
+    const items = Array.from(event.dataTransfer.items || []);
+    if (items.some((item) => item.webkitGetAsEntry && item.webkitGetAsEntry()?.isDirectory)) {
+      showError(new Error("Please drop individual files, not folders."));
+      return;
+    }
+    uploadFiles(Array.from(event.dataTransfer.files), folderId);
+  });
+}
 function formatSize(bytes) {
   if (bytes < 1024) return `${bytes} B`;
   if (bytes < 1024 ** 2) return `${(bytes / 1024).toFixed(1)} KB`;
@@ -114,6 +159,7 @@ function render() {
     select.addEventListener("click", () => { selectedFolder = folder.id; $("#search").value = ""; clearError(); render(); });
     row.append(select);
     if (folder.id !== null) {
+      enableDropTarget(row, folder.id);
       const addChild = element("button", "icon-button folder-menu folder-add", "＋");
       addChild.type = "button";
       addChild.setAttribute("aria-label", `Add subfolder to ${folder.id}`);
@@ -150,11 +196,26 @@ function renderFiles() {
   $("#empty-action").textContent = selectedFolder ? "＋ New subfolder" : folders.length ? "＋ Upload files" : "＋ New folder";
   for (const file of visible) {
     const card = element("article", "card");
+    card.draggable = true;
+    card.title = "Drag this file onto a folder to move it";
+    card.addEventListener("dragstart", (event) => {
+      if (busy || event.target.closest(".card-delete")) { event.preventDefault(); return; }
+      draggedFile = file;
+      event.dataTransfer.effectAllowed = "move";
+      event.dataTransfer.setData("text/plain", file.name);
+      card.classList.add("dragging");
+    });
+    card.addEventListener("dragend", () => {
+      draggedFile = null;
+      card.classList.remove("dragging");
+      clearDropHighlights();
+    });
     const button = element("button", "card-preview");
     button.type = "button";
     button.setAttribute("aria-label", `Preview ${file.name}`);
     const media = document.createElement(file.kind === "gif" ? "img" : "video");
     media.src = rawUrl(file.path);
+    media.draggable = false;
     if (file.kind === "gif") media.alt = "";
     else { media.preload = "metadata"; media.muted = true; media.playsInline = true; }
     button.append(media, element("span", "play-badge", file.kind === "gif" ? "" : "▷"));
@@ -224,6 +285,34 @@ async function deleteFile(file) {
   await mutate(() => api(`/contents/${encodedPath(file.path)}`, { method: "DELETE", body: JSON.stringify({ message: `Delete ${file.name}`, sha: file.sha, branch }) }));
 }
 
+async function moveFile(file, folderId) {
+  if (file.folderId === folderId) {
+    showStatus("The file is already in this folder.");
+    return;
+  }
+  await mutate(async () => {
+    await refresh();
+    const source = tree.find((entry) => entry.path === file.path && entry.type === "blob");
+    if (!source || source.sha !== file.sha) throw new Error("The original file has changed or no longer exists. Please try again.");
+    if (!folders.some((folder) => folder.id === folderId)) throw new Error("The destination folder no longer exists.");
+    const destination = `media/${folderId}/${file.name}`;
+    if (tree.some((entry) => entry.path === destination)) throw new Error("A file or folder with the same name already exists in the destination.");
+    const changes = [
+      { path: file.path, mode: source.mode, type: "blob", sha: null },
+      { path: destination, mode: source.mode, type: "blob", sha: source.sha }
+    ];
+    const marker = `media/${file.folderId}/.folder`;
+    if (!tree.some((entry) => entry.path === marker)) {
+      changes.push({ path: marker, mode: "100644", type: "blob", content: "SimArchive folder\n" });
+    }
+    const commit = await api(`/git/commits/${head}`);
+    const nextTree = await api("/git/trees", { method: "POST", body: JSON.stringify({ base_tree: commit.tree.sha, tree: changes }) });
+    const nextCommit = await api("/git/commits", { method: "POST", body: JSON.stringify({ message: `Move ${file.name} to ${folderId}`, tree: nextTree.sha, parents: [head] }) });
+    await api(`/git/refs/heads/${branch}`, { method: "PATCH", body: JSON.stringify({ sha: nextCommit.sha, force: false }) });
+    showStatus(`Moved "${file.name}" to "${folderId}".`);
+  });
+}
+
 function chooseFiles() {
   if (busy || !requireToken()) return;
   if (selectedFolder === null) { showError(new Error("Select or create a folder before uploading files.")); return; }
@@ -241,8 +330,13 @@ function toBase64(file) {
 async function upload(event) {
   const chosen = Array.from(event.target.files);
   event.target.value = "";
+  await uploadFiles(chosen, selectedFolder);
+}
+async function uploadFiles(chosen, folderId) {
   if (!chosen.length) return;
-  const folderId = selectedFolder;
+  if (busy) { showError(new Error("Please wait for the current operation to finish.")); return; }
+  if (!requireToken()) return;
+  if (!folders.some((folder) => folder.id === folderId)) { showError(new Error("Select an existing folder before uploading files.")); return; }
   const invalid = chosen.filter((file) => !validName(file.name) || !/\.(gif|mp4|webm|mov|m4v|ogv)$/i.test(file.name) || file.size > maxFileSize || !file.size);
   if (invalid.length) { showError(new Error(`Only non-empty GIF, MP4, WebM, MOV, M4V and OGV files up to 50 MiB are supported: ${invalid.map((file) => file.name).join(", ")}`)); return; }
   if (new Set(chosen.map((file) => file.name)).size !== chosen.length || chosen.some((file) => tree.some((entry) => entry.path === `media/${folderId}/${file.name}`))) {
@@ -251,11 +345,17 @@ async function upload(event) {
   await mutate(async () => {
     let completed = 0;
     try {
+      await refresh();
+      if (!folders.some((folder) => folder.id === folderId)) throw new Error("The destination folder no longer exists.");
+      if (chosen.some((file) => tree.some((entry) => entry.path === `media/${folderId}/${file.name}`))) {
+        throw new Error("A file with the same name already exists. Rename it before uploading.");
+      }
       for (const file of chosen) {
         $("#upload-button").textContent = `Uploading ${completed + 1}/${chosen.length}…`;
         await putContent(`media/${folderId}/${file.name}`, await toBase64(file), `Add ${file.name}`);
         completed++;
       }
+      showStatus(`Uploaded ${completed} file${completed === 1 ? "" : "s"} to "${folderId}".`);
     } catch (error) {
       throw new Error(`Uploaded ${completed}/${chosen.length} files. ${error.message}`);
     } finally { $("#upload-button").innerHTML = "<span>＋</span> Upload files"; }
@@ -299,6 +399,44 @@ $("#upload-button").addEventListener("click", chooseFiles);
 $("#empty-action").addEventListener("click", () => selectedFolder ? createFolder() : folders.length ? chooseFiles() : createFolder());
 $("#file-input").addEventListener("change", upload);
 $("#search").addEventListener("input", renderFiles);
+const contentDropTarget = $(".content");
+contentDropTarget.addEventListener("dragover", (event) => {
+  if (!draggedFile && Array.from(event.dataTransfer.types).includes("Files") && selectedFolder !== null) {
+    event.preventDefault();
+    event.stopPropagation();
+    event.dataTransfer.dropEffect = "copy";
+    clearDropHighlights();
+    contentDropTarget.classList.add("drop-target");
+  }
+});
+contentDropTarget.addEventListener("dragleave", (event) => {
+  if (!contentDropTarget.contains(event.relatedTarget)) contentDropTarget.classList.remove("drop-target");
+});
+contentDropTarget.addEventListener("drop", (event) => {
+  if (draggedFile || !Array.from(event.dataTransfer.types).includes("Files") || selectedFolder === null) return;
+  event.preventDefault();
+  event.stopPropagation();
+  clearDropHighlights();
+  const items = Array.from(event.dataTransfer.items || []);
+  if (items.some((item) => item.webkitGetAsEntry && item.webkitGetAsEntry()?.isDirectory)) {
+    showError(new Error("Please drop individual files, not folders."));
+    return;
+  }
+  uploadFiles(Array.from(event.dataTransfer.files), selectedFolder);
+});
+document.addEventListener("dragover", (event) => {
+  if (Array.from(event.dataTransfer.types).includes("Files")) {
+    event.preventDefault();
+    event.dataTransfer.dropEffect = "none";
+  }
+});
+document.addEventListener("drop", (event) => {
+  clearDropHighlights();
+  if (Array.from(event.dataTransfer.types).includes("Files")) {
+    event.preventDefault();
+    showError(new Error("Drop files onto a folder, or select a folder and drop them in the main area."));
+  }
+});
 $("#close-preview").addEventListener("click", () => $("#preview").close());
 $("#preview").addEventListener("close", () => { $("#preview-media").replaceChildren(); previewFile = null; });
 $("#download").addEventListener("click", async () => {
