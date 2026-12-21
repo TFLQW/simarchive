@@ -18,6 +18,31 @@ let draggedFile = null;
 
 function encodedPath(path) { return path.split("/").map(encodeURIComponent).join("/"); }
 function rawUrl(path) { return `https://raw.githubusercontent.com/${owner}/${repo}/${head}/${encodedPath(path)}`; }
+function updateFolderUrl(folderId, replace = false) {
+  const url = new URL(window.location.href);
+  if (folderId) url.searchParams.set("folder", folderId);
+  else url.searchParams.delete("folder");
+  window.history[replace ? "replaceState" : "pushState"]({}, "", url);
+}
+function selectFolder(folderId, updateUrl = true) {
+  selectedFolder = folderId;
+  $("#search").value = "";
+  clearError();
+  if (updateUrl) updateFolderUrl(folderId);
+  render();
+}
+
+async function shareFolder(folder) {
+  const url = new URL(window.location.href);
+  url.searchParams.set("folder", folder.id);
+  try {
+    if (!navigator.clipboard || !navigator.clipboard.writeText) throw new Error("Clipboard access is unavailable.");
+    await navigator.clipboard.writeText(url.href);
+    showStatus(`Share link copied for "${folder.id}".`);
+  } catch (_) {
+    prompt("Copy this folder link:", url.href);
+  }
+}
 
 async function api(path, options = {}) {
   const headers = { Accept: "application/vnd.github+json", "X-GitHub-Api-Version": "2022-11-28" };
@@ -142,7 +167,18 @@ async function refresh() {
     }
   }
   appendChildren(null);
-  if (selectedFolder !== null && !folderNames.has(selectedFolder)) selectedFolder = null;
+  const sharedFolder = new URLSearchParams(window.location.search).get("folder");
+  if (sharedFolder !== null) {
+    if (folderNames.has(sharedFolder)) selectedFolder = sharedFolder;
+    else {
+      selectedFolder = null;
+      updateFolderUrl(null, true);
+      showError(new Error("This folder link is no longer valid because the folder does not exist."));
+    }
+  } else if (selectedFolder !== null && !folderNames.has(selectedFolder)) {
+    selectedFolder = null;
+    updateFolderUrl(null, true);
+  }
   render();
 }
 
@@ -156,7 +192,7 @@ function render() {
     select.style.paddingLeft = `${9 + folder.depth * 14}px`;
     select.append(element("span", "folder-icon", folder.id === null ? "▦" : "▱"), element("span", "folder-name", folder.name));
     select.append(element("span", "folder-count", String(folder.id === null ? files.length : files.filter((file) => file.folderId === folder.id).length)));
-    select.addEventListener("click", () => { selectedFolder = folder.id; $("#search").value = ""; clearError(); render(); });
+    select.addEventListener("click", () => selectFolder(folder.id));
     row.append(select);
     if (folder.id !== null) {
       enableDropTarget(row, folder.id);
@@ -166,6 +202,12 @@ function render() {
       addChild.title = `Add subfolder to ${folder.id}`;
       addChild.addEventListener("click", () => createFolder(folder.id));
       row.append(addChild);
+      const share = element("button", "icon-button folder-menu folder-share", "↗");
+      share.type = "button";
+      share.setAttribute("aria-label", `Copy share link for ${folder.id}`);
+      share.title = `Copy share link for ${folder.id}`;
+      share.addEventListener("click", () => shareFolder(folder));
+      row.append(share);
       const remove = element("button", "icon-button folder-menu", "×");
       remove.type = "button";
       remove.setAttribute("aria-label", `Delete folder ${folder.id}`);
@@ -206,12 +248,7 @@ function renderFiles() {
     const cover = element("span", "folder-card-cover");
     cover.append(element("span", "folder-card-icon", "▱"), element("span", "folder-card-label", "FOLDER"));
     open.append(cover);
-    open.addEventListener("click", () => {
-      selectedFolder = folder.id;
-      $("#search").value = "";
-      clearError();
-      render();
-    });
+    open.addEventListener("click", () => selectFolder(folder.id));
     const body = element("div", "card-body");
     const title = element("strong", "folder-card-title", folder.name);
     title.title = folder.id;
@@ -290,6 +327,7 @@ async function createFolder(parentId = selectedFolder) {
   await mutate(async () => {
     await putContent(`media/${folderId}/.folder`, btoa("SimArchive folder\n"), `Create folder ${folderId}`);
     selectedFolder = folderId;
+    updateFolderUrl(folderId);
     $("#search").value = "";
   });
 }
@@ -428,6 +466,18 @@ $("#empty-new-subfolder").addEventListener("click", () => createFolder(selectedF
 $("#empty-new-folder").addEventListener("click", () => createFolder(null));
 $("#file-input").addEventListener("change", upload);
 $("#search").addEventListener("input", renderFiles);
+window.addEventListener("popstate", () => {
+  const folderId = new URLSearchParams(window.location.search).get("folder");
+  if (folderId && !folders.some((folder) => folder.id === folderId)) {
+    selectedFolder = null;
+    updateFolderUrl(null, true);
+    showError(new Error("This folder link is no longer valid because the folder does not exist."));
+  } else {
+    selectedFolder = folderId;
+    clearError();
+  }
+  render();
+});
 const contentDropTarget = $(".content");
 contentDropTarget.addEventListener("dragover", (event) => {
   if (!draggedFile && Array.from(event.dataTransfer.types).includes("Files") && selectedFolder !== null) {

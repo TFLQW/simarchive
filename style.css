@@ -5,6 +5,7 @@
 .card[draggable="true"]{cursor:grab}.card.dragging{opacity:.5;cursor:grabbing}.folder-row.drop-target{outline:2px solid #347eb7;outline-offset:1px;background:#d9ebf8}.content.drop-target{outline:2px dashed #347eb7;outline-offset:-10px;background:#edf5fb}.message.message-success{background:#eaf4ed;color:#27623a}
 .empty-actions{display:flex;justify-content:center;flex-wrap:wrap;gap:10px}
 .folder-card-open{display:block;width:100%;padding:0;border:0;background:transparent;text-align:left}.folder-card-cover{height:155px;background:#eaf1f7;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:8px;color:#245a84}.folder-card-icon{font-size:48px;line-height:1}.folder-card-label{font-size:9px;font-weight:700;letter-spacing:1.6px;color:#7892a9}.folder-card-open:hover .folder-card-cover{background:#dceaf5}.folder-card-title{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:12px}.folder-card .card-meta{display:block}.folder-card .card-body{padding:14px}
+.folder-share{font-size:15px;padding:5px 6px;color:#52789a;opacity:.9}.folder-share:hover{opacity:1;background:#eaf1f7;color:#164b78}
 :root{color:#223347;background:#f3f6f9}
 .sidebar{border-color:#e2e8ef}
 .brand-mark{background:#123a61}
