@@ -34,18 +34,6 @@ function selectFolder(folderId, updateUrl = true) {
   render();
 }
 
-async function shareFolder(folder) {
-  const url = new URL(window.location.href);
-  url.searchParams.set("folder", folder.id);
-  try {
-    if (!navigator.clipboard || !navigator.clipboard.writeText) throw new Error("Clipboard access is unavailable.");
-    await navigator.clipboard.writeText(url.href);
-    showStatus(`Share link copied for "${folder.id}".`);
-  } catch (_) {
-    prompt("Copy this folder link:", url.href);
-  }
-}
-
 async function api(path, options = {}) {
   const headers = { Accept: "application/vnd.github+json", "X-GitHub-Api-Version": "2022-11-28" };
   if (token) headers.Authorization = `Bearer ${token}`;
@@ -241,12 +229,6 @@ function render() {
       addChild.title = `Add subfolder to ${folder.id}`;
       addChild.addEventListener("click", () => createFolder(folder.id));
       row.append(addChild);
-      const share = element("button", "icon-button folder-menu folder-share", "↗");
-      share.type = "button";
-      share.setAttribute("aria-label", `Copy share link for ${folder.id}`);
-      share.title = `Copy share link for ${folder.id}`;
-      share.addEventListener("click", () => shareFolder(folder));
-      row.append(share);
       const remove = element("button", "icon-button folder-menu", "×");
       remove.type = "button";
       remove.setAttribute("aria-label", `Delete folder ${folder.id}`);
