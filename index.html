@@ -1,43 +1,43 @@
 <!doctype html>
-<html lang="zh-CN">
+<html lang="en">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="theme-color" content="#f6f7f5">
-  <title>SimArchive · 仿真影像库</title>
+  <title>SimArchive · Simulation Library</title>
   <link rel="stylesheet" href="style.css">
   <script src="app.js" defer></script>
 </head>
 <body>
   <div class="app">
     <aside class="sidebar">
-      <div class="brand"><div class="brand-mark">S<span>.</span></div><div><strong>SimArchive</strong><small>仿真影像库</small></div></div>
-      <div class="sidebar-heading"><span>资料库</span><button id="new-folder" class="icon-button" title="新建文件夹" aria-label="新建文件夹">＋</button></div>
-      <nav id="folders" aria-label="文件夹"></nav>
+      <div class="brand"><div class="brand-mark">S<span>.</span></div><div><strong>SimArchive</strong><small>SIMULATION LIBRARY</small></div></div>
+      <div class="sidebar-heading"><span>LIBRARY</span><button id="new-folder" class="icon-button" title="New folder" aria-label="New folder">＋</button></div>
+      <nav id="folders" aria-label="Folders"></nav>
       <div class="sidebar-bottom">
-        <button id="connect" class="secondary-button">连接 GitHub</button>
-        <p id="connection-status">浏览公开资料无需登录。上传或删除需要提供仓库写入令牌。</p>
-        <p>此仓库及上传的文件公开可见，请勿上传敏感内容。</p>
+        <button id="connect" class="secondary-button">Connect to GitHub</button>
+        <p id="connection-status">Browse public files without signing in. Uploading or deleting requires a repository write token.</p>
+        <p>This repository and its uploaded files are public. Do not upload sensitive content.</p>
       </div>
     </aside>
     <main>
-      <header class="topbar"><span>你的工作空间 <span class="slash">/</span> <b id="breadcrumb">全部文件</b></span><span class="local-badge"><i></i> GitHub 资料库</span></header>
+      <header class="topbar"><span>Your workspace <span class="slash">/</span> <b id="breadcrumb">All files</b></span><span class="local-badge"><i></i> GitHub library</span></header>
       <section class="content">
         <div class="intro">
-          <div><div class="eyebrow"><span></span> YOUR SIMULATION LIBRARY</div><h1 id="page-title">全部文件</h1><p id="page-description">整理每一次实验，留住每一个灵感瞬间。</p></div>
-          <button id="upload-button" class="primary-button"><span>＋</span> 上传文件</button>
+          <div><div class="eyebrow"><span></span> YOUR SIMULATION LIBRARY</div><h1 id="page-title">All files</h1><p id="page-description">Organize your experiments and capture every moment of inspiration.</p></div>
+          <button id="upload-button" class="primary-button"><span>＋</span> Upload files</button>
           <input id="file-input" type="file" accept="video/*,image/gif,.gif" multiple hidden>
         </div>
-        <div class="notice"><span class="notice-icon">✳</span><div><strong>为你的实验建立一个小小档案馆</strong><p>支持视频和 GIF 动图，选择文件夹后即可添加文件。</p></div><span class="notice-decoration">↗</span></div>
-        <div class="section-header"><div><h2>文件列表 <span id="file-count">0</span></h2><p>所有珍贵的实验记录，都在这里。</p></div><label class="search"><span>⌕</span><input id="search" type="search" placeholder="搜索文件名称" aria-label="搜索文件名称"><kbd>⌘ K</kbd></label></div>
+        <div class="notice"><span class="notice-icon">✳</span><div><strong>A little archive for your experiments</strong><p>Videos and animated GIFs are supported. Select a folder to add files.</p></div><span class="notice-decoration">↗</span></div>
+        <div class="section-header"><div><h2>Files <span id="file-count">0</span></h2><p>All your experiment records, in one place.</p></div><label class="search"><span>⌕</span><input id="search" type="search" placeholder="Search file names" aria-label="Search file names"><kbd>⌘ K</kbd></label></div>
         <div id="message" class="message" role="status" hidden></div>
         <div id="gallery" class="gallery"></div>
-        <div id="empty" class="empty" hidden><div class="empty-art"><span>▷</span><i>✳</i></div><h3 id="empty-title">这里还没有文件</h3><p id="empty-description">创建文件夹并上传你的第一个仿真记录吧。</p><button id="empty-action" class="secondary-button">＋ 新建文件夹</button></div>
+        <div id="empty" class="empty" hidden><div class="empty-art"><span>▷</span><i>✳</i></div><h3 id="empty-title">No files yet</h3><p id="empty-description">Create a folder and upload your first simulation.</p><button id="empty-action" class="secondary-button">＋ New folder</button></div>
       </section>
-      <footer>SIMARCHIVE <span>·</span> 让每一次探索都有迹可循 <span class="footer-right">MADE FOR YOUR IDEAS ✳</span></footer>
+      <footer>SIMARCHIVE <span>·</span> A HOME FOR EVERY DISCOVERY <span class="footer-right">MADE FOR YOUR IDEAS ✳</span></footer>
     </main>
   </div>
-  <dialog id="preview"><div class="dialog-header"><div><span class="dialog-eyebrow">文件预览</span><h2 id="preview-title"></h2></div><button id="close-preview" class="icon-button" aria-label="关闭预览">✕</button></div><div id="preview-media"></div><div class="dialog-footer"><span id="preview-details"></span><button id="download" class="secondary-button">下载原文件 ↓</button></div></dialog>
-  <dialog id="auth"><form id="auth-form"><div class="dialog-header"><div><span class="dialog-eyebrow">GITHUB 连接</span><h2>输入访问令牌</h2></div><button type="button" id="close-auth" class="icon-button" aria-label="关闭">✕</button></div><p class="auth-copy">请使用仅授权本仓库 Contents 读写权限的细粒度令牌。令牌只保留在当前页面内存中，刷新或关闭页面后需要重新输入。请勿分享给他人。</p><label class="auth-label" for="token">GitHub 令牌</label><input id="token" type="password" autocomplete="off" required placeholder="输入 GitHub 令牌"><div class="dialog-footer"><a href="https://github.com/settings/personal-access-tokens/new" target="_blank" rel="noopener noreferrer">创建细粒度令牌 ↗</a><button type="submit" class="primary-button">连接</button></div></form></dialog>
+  <dialog id="preview"><div class="dialog-header"><div><span class="dialog-eyebrow">FILE PREVIEW</span><h2 id="preview-title"></h2></div><button id="close-preview" class="icon-button" aria-label="Close preview">✕</button></div><div id="preview-media"></div><div class="dialog-footer"><span id="preview-details"></span><button id="download" class="secondary-button">Download original ↓</button></div></dialog>
+  <dialog id="auth"><form id="auth-form"><div class="dialog-header"><div><span class="dialog-eyebrow">GITHUB CONNECTION</span><h2>Enter access token</h2></div><button type="button" id="close-auth" class="icon-button" aria-label="Close">✕</button></div><p class="auth-copy">Use a fine-grained token with Contents read and write access to this repository only. The token is kept in this page's memory and must be re-entered after refreshing or closing the page. Do not share it.</p><label class="auth-label" for="token">GitHub token</label><input id="token" type="password" autocomplete="off" required placeholder="Enter your GitHub token"><div class="dialog-footer"><a href="https://github.com/settings/personal-access-tokens/new" target="_blank" rel="noopener noreferrer">Create a fine-grained token ↗</a><button type="submit" class="primary-button">Connect</button></div></form></dialog>
 </body>
 </html>

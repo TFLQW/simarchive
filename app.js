@@ -24,15 +24,15 @@ async function api(path, options = {}) {
   if (options.body) headers["Content-Type"] = "application/json";
   const response = await fetch(`${apiRoot}${path}`, { ...options, headers, cache: "no-store" });
   if (!response.ok) {
-    let detail = `GitHub 请求失败（${response.status}）`;
-    try { const data = await response.json(); if (data.message) detail += `：${data.message}`; } catch (_) { /* Keep the HTTP status. */ }
+    let detail = `GitHub request failed (${response.status})`;
+    try { const data = await response.json(); if (data.message) detail += `: ${data.message}`; } catch (_) { /* Keep the HTTP status. */ }
     throw new Error(detail);
   }
   return response.status === 204 ? null : response.json();
 }
 
 function showError(error) {
-  $("#message").textContent = `操作未完成：${error.message || String(error)}`;
+  $("#message").textContent = `Operation failed: ${error.message || String(error)}`;
   $("#message").hidden = false;
 }
 function clearError() { $("#message").hidden = true; }
@@ -52,7 +52,7 @@ function validName(name) {
 }
 function requireToken() {
   if (token) return true;
-  showError(new Error("请先点击“连接 GitHub”，输入有本仓库 Contents 读写权限的令牌。"));
+  showError(new Error("Click Connect to GitHub and enter a token with Contents read and write access to this repository."));
   $("#auth").showModal();
   return false;
 }
@@ -61,7 +61,7 @@ async function refresh() {
   const ref = await api(`/git/ref/heads/${branch}`);
   const nextHead = ref.object.sha;
   const snapshot = await api(`/git/trees/${nextHead}?recursive=1`);
-  if (snapshot.truncated) throw new Error("仓库文件过多，GitHub 返回的文件列表不完整。请减少仓库文件数量。");
+  if (snapshot.truncated) throw new Error("GitHub returned an incomplete file list. Please reduce the number of files in the repository.");
   tree = snapshot.tree;
   head = nextHead;
   const folderNames = new Set();
@@ -83,7 +83,7 @@ async function refresh() {
 function render() {
   const nav = $("#folders");
   nav.replaceChildren();
-  for (const folder of [{ id: null, name: "全部文件" }, ...folders]) {
+  for (const folder of [{ id: null, name: "All files" }, ...folders]) {
     const row = element("div", `folder-row${selectedFolder === folder.id ? " active" : ""}`);
     const select = element("button", "folder-select");
     select.type = "button";
@@ -94,15 +94,15 @@ function render() {
     if (folder.id !== null) {
       const remove = element("button", "icon-button folder-menu", "×");
       remove.type = "button";
-      remove.setAttribute("aria-label", `删除文件夹 ${folder.name}`);
+      remove.setAttribute("aria-label", `Delete folder ${folder.name}`);
       remove.addEventListener("click", () => deleteFolder(folder));
       row.append(remove);
     }
     nav.append(row);
   }
-  $("#page-title").textContent = selectedFolder || "全部文件";
-  $("#breadcrumb").textContent = selectedFolder || "全部文件";
-  $("#page-description").textContent = selectedFolder ? "这里收集了这个文件夹中的实验记录。" : "整理每一次实验，留住每一个灵感瞬间。";
+  $("#page-title").textContent = selectedFolder || "All files";
+  $("#breadcrumb").textContent = selectedFolder || "All files";
+  $("#page-description").textContent = selectedFolder ? "Experiment records in this folder." : "Organize your experiments and capture every moment of inspiration.";
   renderFiles();
 }
 
@@ -113,15 +113,15 @@ function renderFiles() {
   const visible = files.filter((file) => (selectedFolder === null || file.folderId === selectedFolder) && file.name.toLocaleLowerCase().includes(query));
   $("#file-count").textContent = visible.length;
   $("#empty").hidden = visible.length > 0;
-  $("#empty-title").textContent = query ? "没有找到匹配的文件" : "这里还没有文件";
-  $("#empty-description").textContent = query ? "试试其他文件名称。" : folders.length ? "选择文件夹并上传仿真记录吧。" : "创建文件夹并上传你的第一个仿真记录吧。";
+  $("#empty-title").textContent = query ? "No matching files" : "No files yet";
+  $("#empty-description").textContent = query ? "Try a different file name." : folders.length ? "Select a folder and upload a simulation." : "Create a folder and upload your first simulation.";
   $("#empty-action").hidden = Boolean(query);
-  $("#empty-action").textContent = folders.length ? "＋ 上传文件" : "＋ 新建文件夹";
+  $("#empty-action").textContent = folders.length ? "＋ Upload files" : "＋ New folder";
   for (const file of visible) {
     const card = element("article", "card");
     const button = element("button", "card-preview");
     button.type = "button";
-    button.setAttribute("aria-label", `预览 ${file.name}`);
+    button.setAttribute("aria-label", `Preview ${file.name}`);
     const media = document.createElement(file.kind === "gif" ? "img" : "video");
     media.src = rawUrl(file.path);
     if (file.kind === "gif") media.alt = "";
@@ -134,7 +134,7 @@ function renderFiles() {
     name.title = file.name;
     const remove = element("button", "card-delete", "×");
     remove.type = "button";
-    remove.setAttribute("aria-label", `删除文件 ${file.name}`);
+    remove.setAttribute("aria-label", `Delete file ${file.name}`);
     remove.addEventListener("click", () => deleteFile(file));
     title.append(name, remove);
     const meta = element("div", "card-meta");
@@ -152,7 +152,7 @@ async function mutate(action) {
   try { clearError(); await action(); await refresh(); }
   catch (error) {
     showError(error);
-    try { await refresh(); } catch (refreshError) { showError(new Error(`${error.message}；刷新列表失败：${refreshError.message}`)); }
+    try { await refresh(); } catch (refreshError) { showError(new Error(`${error.message}; failed to refresh the file list: ${refreshError.message}`)); }
   } finally { busy = false; $("#upload-button").disabled = false; }
 }
 
@@ -162,11 +162,11 @@ function putContent(path, content, message) {
 
 async function createFolder() {
   if (busy || !requireToken()) return;
-  const input = prompt("请输入文件夹名称：");
+  const input = prompt("Enter a folder name:");
   if (input === null) return;
   const name = input.trim();
-  if (!validName(name) || name.startsWith(".")) { showError(new Error("文件夹名称无效：不能以点开头，不能包含斜杠或控制字符，长度不能超过 180 字节。")); return; }
-  if (folders.some((folder) => folder.name === name)) { showError(new Error("已存在同名文件夹。")); return; }
+  if (!validName(name) || name.startsWith(".")) { showError(new Error("Invalid folder name: it cannot start with a dot or contain slashes or control characters, and cannot exceed 180 bytes.")); return; }
+  if (folders.some((folder) => folder.name === name)) { showError(new Error("A folder with this name already exists.")); return; }
   await mutate(async () => {
     await putContent(`media/${name}/.folder`, btoa("SimArchive folder\n"), `Create folder ${name}`);
     selectedFolder = name;
@@ -177,7 +177,7 @@ async function createFolder() {
 async function deleteFolder(folder) {
   if (busy || !requireToken()) return;
   const entries = tree.filter((entry) => entry.type === "blob" && entry.path.startsWith(`media/${folder.id}/`));
-  if (!confirm(`确定删除文件夹“${folder.name}”及其中的所有文件吗？Git 历史中仍会保留已删除的内容。`)) return;
+  if (!confirm(`Delete the folder "${folder.name}" and all its files? Deleted content will remain in Git history.`)) return;
   await mutate(async () => {
     const commit = await api(`/git/commits/${head}`);
     const nextTree = await api("/git/trees", { method: "POST", body: JSON.stringify({ base_tree: commit.tree.sha, tree: entries.map((entry) => ({ path: entry.path, mode: entry.mode, type: "blob", sha: null })) }) });
@@ -188,13 +188,13 @@ async function deleteFolder(folder) {
 
 async function deleteFile(file) {
   if (busy || !requireToken()) return;
-  if (!confirm(`确定删除“${file.name}”吗？Git 历史中仍会保留已删除的内容。`)) return;
+  if (!confirm(`Delete "${file.name}"? Deleted content will remain in Git history.`)) return;
   await mutate(() => api(`/contents/${encodedPath(file.path)}`, { method: "DELETE", body: JSON.stringify({ message: `Delete ${file.name}`, sha: file.sha, branch }) }));
 }
 
 function chooseFiles() {
   if (busy || !requireToken()) return;
-  if (selectedFolder === null) { showError(new Error("请先在左侧选择或创建文件夹，再上传文件。")); return; }
+  if (selectedFolder === null) { showError(new Error("Select or create a folder before uploading files.")); return; }
   clearError();
   $("#file-input").click();
 }
@@ -212,21 +212,21 @@ async function upload(event) {
   if (!chosen.length) return;
   const folderId = selectedFolder;
   const invalid = chosen.filter((file) => !validName(file.name) || !/\.(gif|mp4|webm|mov|m4v|ogv)$/i.test(file.name) || file.size > maxFileSize || !file.size);
-  if (invalid.length) { showError(new Error(`仅支持非空 GIF、MP4、WebM、MOV、M4V、OGV，单文件不超过 50 MiB：${invalid.map((file) => file.name).join("、")}`)); return; }
+  if (invalid.length) { showError(new Error(`Only non-empty GIF, MP4, WebM, MOV, M4V and OGV files up to 50 MiB are supported: ${invalid.map((file) => file.name).join(", ")}`)); return; }
   if (new Set(chosen.map((file) => file.name)).size !== chosen.length || chosen.some((file) => tree.some((entry) => entry.path === `media/${folderId}/${file.name}`))) {
-    showError(new Error("存在同名文件，请先重命名后再上传。")); return;
+    showError(new Error("A file with the same name already exists. Rename it before uploading.")); return;
   }
   await mutate(async () => {
     let completed = 0;
     try {
       for (const file of chosen) {
-        $("#upload-button").textContent = `正在上传 ${completed + 1}/${chosen.length}…`;
+        $("#upload-button").textContent = `Uploading ${completed + 1}/${chosen.length}…`;
         await putContent(`media/${folderId}/${file.name}`, await toBase64(file), `Add ${file.name}`);
         completed++;
       }
     } catch (error) {
-      throw new Error(`已上传 ${completed}/${chosen.length} 个文件。${error.message}`);
-    } finally { $("#upload-button").innerHTML = "<span>＋</span> 上传文件"; }
+      throw new Error(`Uploaded ${completed}/${chosen.length} files. ${error.message}`);
+    } finally { $("#upload-button").innerHTML = "<span>＋</span> Upload files"; }
   });
 }
 
@@ -243,7 +243,7 @@ function openPreview(file) {
 }
 
 $("#connect").addEventListener("click", () => {
-  if (token) { token = ""; $("#connect").textContent = "连接 GitHub"; $("#connection-status").textContent = "已断开连接。浏览公开资料无需登录。"; }
+  if (token) { token = ""; $("#connect").textContent = "Connect to GitHub"; $("#connection-status").textContent = "Disconnected. Browse public files without signing in."; }
   else $("#auth").showModal();
 });
 $("#close-auth").addEventListener("click", () => $("#auth").close());
@@ -254,10 +254,10 @@ $("#auth-form").addEventListener("submit", async (event) => {
   if (!token) return;
   try {
     const info = await api("");
-    if (!info.permissions || !info.permissions.push) throw new Error("令牌没有此仓库的写入权限。");
+    if (!info.permissions || !info.permissions.push) throw new Error("This token does not have write access to the repository.");
     $("#auth").close();
-    $("#connect").textContent = "断开 GitHub";
-    $("#connection-status").textContent = "已连接。关闭或刷新页面后令牌会清除。";
+    $("#connect").textContent = "Disconnect from GitHub";
+    $("#connection-status").textContent = "Connected. The token is cleared when you close or refresh this page.";
     clearError();
     await refresh();
   } catch (error) { token = ""; showError(error); $("#auth").close(); }
@@ -274,7 +274,7 @@ $("#download").addEventListener("click", async () => {
   const file = previewFile;
   try {
     const response = await fetch(rawUrl(file.path));
-    if (!response.ok) throw new Error(`下载失败（${response.status}）`);
+    if (!response.ok) throw new Error(`Download failed (${response.status})`);
     const url = URL.createObjectURL(await response.blob());
     const link = document.createElement("a");
     link.href = url;
