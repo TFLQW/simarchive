@@ -6,6 +6,7 @@
 .empty-actions{display:flex;justify-content:center;flex-wrap:wrap;gap:10px}
 .folder-card-open{display:block;width:100%;padding:0;border:0;background:transparent;text-align:left}.folder-card-cover{height:155px;background:#eaf1f7;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:8px;color:#245a84}.folder-card-icon{font-size:48px;line-height:1}.folder-card-label{font-size:9px;font-weight:700;letter-spacing:1.6px;color:#7892a9}.folder-card-open:hover .folder-card-cover{background:#dceaf5}.folder-card-title{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:12px}.folder-card .card-meta{display:block}.folder-card .card-body{padding:14px}
 .folder-share{font-size:15px;padding:5px 6px;color:#52789a;opacity:.9}.folder-share:hover{opacity:1;background:#eaf1f7;color:#164b78}
+.folder-toggle,.folder-toggle-spacer{width:18px;height:28px;flex:none;display:grid;place-items:center}.folder-toggle{border:0;border-radius:5px;background:transparent;color:#73899c;font-size:12px;padding:0}.folder-toggle:hover{background:#eaf1f7;color:#164b78}.folder-row.active .folder-toggle{color:#164b78}
 :root{color:#223347;background:#f3f6f9}
 .sidebar{border-color:#e2e8ef}
 .brand-mark{background:#123a61}

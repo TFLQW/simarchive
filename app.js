@@ -15,6 +15,8 @@ let selectedFolder = null;
 let previewFile = null;
 let busy = false;
 let draggedFile = null;
+const rootTreeKey = Symbol("root");
+const collapsedFolders = new Set();
 
 function encodedPath(path) { return path.split("/").map(encodeURIComponent).join("/"); }
 function rawUrl(path) { return `https://raw.githubusercontent.com/${owner}/${repo}/${head}/${encodedPath(path)}`; }
@@ -167,6 +169,9 @@ async function refresh() {
     }
   }
   appendChildren(null);
+  for (const folderId of collapsedFolders) {
+    if (folderId !== rootTreeKey && !folderNames.has(folderId)) collapsedFolders.delete(folderId);
+  }
   const sharedFolder = new URLSearchParams(window.location.search).get("folder");
   if (sharedFolder !== null) {
     if (folderNames.has(sharedFolder)) selectedFolder = sharedFolder;
@@ -185,11 +190,45 @@ async function refresh() {
 function render() {
   const nav = $("#folders");
   nav.replaceChildren();
-  for (const folder of [{ id: null, name: "All files", depth: 0 }, ...folders]) {
+  const folderById = new Map(folders.map((folder) => [folder.id, folder]));
+  const visibleFolders = folders.filter((folder) => {
+    if (collapsedFolders.has(rootTreeKey)) return false;
+    let parentId = folder.parentId;
+    while (parentId) {
+      if (collapsedFolders.has(parentId)) return false;
+      parentId = folderById.get(parentId)?.parentId;
+    }
+    return true;
+  });
+  for (const folder of [{ id: null, name: "All files", depth: 0 }, ...visibleFolders]) {
     const row = element("div", `folder-row${selectedFolder === folder.id ? " active" : ""}`);
+    const hasChildren = folder.id === null
+      ? folders.some((item) => item.parentId === null)
+      : folders.some((item) => item.parentId === folder.id);
+    const collapseKey = folder.id === null ? rootTreeKey : folder.id;
+    if (hasChildren) {
+      const collapsed = collapsedFolders.has(collapseKey);
+      const toggle = element("button", "folder-toggle", collapsed ? "▸" : "▾");
+      toggle.type = "button";
+      toggle.style.marginLeft = `${folder.depth * 14}px`;
+      toggle.setAttribute("aria-expanded", String(!collapsed));
+      toggle.setAttribute("aria-label", `${collapsed ? "Expand" : "Collapse"} ${folder.id ? `subfolders of ${folder.id}` : "all folders"}`);
+      toggle.title = toggle.getAttribute("aria-label");
+      toggle.addEventListener("click", (event) => {
+        event.stopPropagation();
+        if (collapsed) collapsedFolders.delete(collapseKey);
+        else collapsedFolders.add(collapseKey);
+        render();
+      });
+      row.append(toggle);
+    } else {
+      const spacer = element("span", "folder-toggle-spacer");
+      spacer.style.marginLeft = `${folder.depth * 14}px`;
+      row.append(spacer);
+    }
     const select = element("button", "folder-select");
     select.type = "button";
-    select.style.paddingLeft = `${9 + folder.depth * 14}px`;
+    select.style.paddingLeft = "4px";
     select.append(element("span", "folder-icon", folder.id === null ? "▦" : "▱"), element("span", "folder-name", folder.name));
     select.append(element("span", "folder-count", String(folder.id === null ? files.length : files.filter((file) => file.folderId === folder.id).length)));
     select.addEventListener("click", () => selectFolder(folder.id));
