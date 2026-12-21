@@ -58,3 +58,4 @@ footer{border-color:#e2e8ef;color:#96a3b0}
 .folder-row.drop-target{outline-color:#0868e8;background:#dceaff}.content.drop-target{outline-color:#0868e8;background:#f0f6ff}
 .folder-card-cover{background:#eaf2ff;color:#075ac6}.folder-card-label{color:#668ab6}.folder-card-open:hover .folder-card-cover{background:#dceaff}
 .storage-track div{background:#0868e8}
+.rename-input{min-width:0;width:100%;padding:4px 6px;border:1px solid #0868e8;border-radius:4px;background:#fff;color:#20344b;font:inherit;outline:2px solid #c9dcff}.folder-row>.rename-input{flex:1;margin:4px}.card-title strong[role="button"],.folder-card-title[role="button"]{cursor:text}.rename-input:focus{outline-color:#a9c9fa}

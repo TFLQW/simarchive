@@ -117,6 +117,31 @@ function requireToken() {
   return false;
 }
 
+function editName(node, name, onSave, extension = "") {
+  if (busy || !requireToken()) return;
+  const input = element("input", "rename-input");
+  input.type = "text";
+  input.value = name;
+  input.setAttribute("aria-label", `Rename ${name}`);
+  node.replaceWith(input);
+  let finished = false;
+  const finish = (save) => {
+    if (finished) return;
+    finished = true;
+    input.replaceWith(node);
+    if (save && input.value !== name) onSave(input.value, extension);
+  };
+  input.addEventListener("click", (event) => event.stopPropagation());
+  input.addEventListener("keydown", (event) => {
+    event.stopPropagation();
+    if (event.key === "Enter") { event.preventDefault(); finish(true); }
+    if (event.key === "Escape") { event.preventDefault(); finish(false); }
+  });
+  input.addEventListener("blur", () => finish(true));
+  input.focus();
+  input.setSelectionRange(0, extension ? name.length - extension.length : name.length);
+}
+
 async function refresh() {
   const ref = await api(`/git/ref/heads/${branch}`);
   const nextHead = ref.object.sha;
@@ -217,9 +242,16 @@ function render() {
     const select = element("button", "folder-select");
     select.type = "button";
     select.style.paddingLeft = "4px";
-    select.append(element("span", "folder-icon", folder.id === null ? "▦" : "▱"), element("span", "folder-name", folder.name));
+    const folderName = element("span", "folder-name", folder.name);
+    select.append(element("span", "folder-icon", folder.id === null ? "▦" : "▱"), folderName);
     select.append(element("span", "folder-count", String(folder.id === null ? files.length : files.filter((file) => file.folderId === folder.id).length)));
-    select.addEventListener("click", () => selectFolder(folder.id));
+    select.addEventListener("click", (event) => {
+      if (folder.id !== null && folder.id === selectedFolder && event.target === folderName) {
+        editName(select, folder.name, (name) => renameFolder(folder, name));
+      } else {
+        selectFolder(folder.id);
+      }
+    });
     row.append(select);
     if (folder.id !== null) {
       enableDropTarget(row, folder.id);
@@ -272,7 +304,14 @@ function renderFiles() {
     open.addEventListener("click", () => selectFolder(folder.id));
     const body = element("div", "card-body");
     const title = element("strong", "folder-card-title", folder.name);
-    title.title = folder.id;
+    title.title = "Click to rename";
+    title.tabIndex = 0;
+    title.setAttribute("role", "button");
+    title.setAttribute("aria-label", `Rename folder ${folder.name}`);
+    title.addEventListener("click", () => editName(title, folder.name, (name) => renameFolder(folder, name)));
+    title.addEventListener("keydown", (event) => {
+      if (event.key === "Enter" || event.key === " ") { event.preventDefault(); title.click(); }
+    });
     const fileCount = files.filter((file) => file.folderId === folder.id).length;
     const subfolderCount = folders.filter((item) => item.parentId === folder.id).length;
     body.append(title, element("div", "card-meta", `${fileCount} ${fileCount === 1 ? "file" : "files"} · ${subfolderCount} ${subfolderCount === 1 ? "subfolder" : "subfolders"}`));
@@ -284,7 +323,7 @@ function renderFiles() {
     card.draggable = true;
     card.title = "Drag this file onto a folder to move it";
     card.addEventListener("dragstart", (event) => {
-      if (busy || event.target.closest(".card-delete")) { event.preventDefault(); return; }
+      if (busy || event.target.closest(".card-delete, .rename-input")) { event.preventDefault(); return; }
       draggedFile = file;
       event.dataTransfer.effectAllowed = "move";
       event.dataTransfer.setData("text/plain", file.name);
@@ -308,7 +347,15 @@ function renderFiles() {
     const body = element("div", "card-body");
     const title = element("div", "card-title");
     const name = element("strong", "", file.name);
-    name.title = file.name;
+    name.title = "Click to rename";
+    name.tabIndex = 0;
+    name.setAttribute("role", "button");
+    name.setAttribute("aria-label", `Rename file ${file.name}`);
+    const extension = file.name.slice(file.name.lastIndexOf("."));
+    name.addEventListener("click", () => editName(name, file.name, (value) => renameFile(file, value), extension));
+    name.addEventListener("keydown", (event) => {
+      if (event.key === "Enter" || event.key === " ") { event.preventDefault(); name.click(); }
+    });
     const remove = element("button", "card-delete", "×");
     remove.type = "button";
     remove.setAttribute("aria-label", `Delete file ${file.name}`);
@@ -369,6 +416,74 @@ async function deleteFile(file) {
   if (busy || !requireToken()) return;
   if (!confirm(`Delete "${file.name}"? Deleted content will remain in Git history.`)) return;
   await mutate(() => api(`/contents/${encodedPath(file.path)}`, { method: "DELETE", body: JSON.stringify({ message: `Delete ${file.name}`, sha: file.sha, branch }) }));
+}
+
+async function renameFile(file, proposedName) {
+  const name = proposedName.trim();
+  const extension = file.name.slice(file.name.lastIndexOf("."));
+  if (!validName(name) || !name.endsWith(extension) || !name.slice(0, -extension.length).trim()) {
+    showError(new Error(`Enter a valid file name and keep the original ${extension} extension.`));
+    return;
+  }
+  if (name === file.name) return;
+  await mutate(async () => {
+    await refresh();
+    const source = tree.find((entry) => entry.path === file.path && entry.type === "blob");
+    if (!source || source.sha !== file.sha) throw new Error("The original file has changed or no longer exists. Please try again.");
+    const destination = `media/${file.folderId}/${name}`;
+    if (tree.some((entry) => entry.path === destination || entry.path.startsWith(`${destination}/`))) throw new Error("A file or folder with that name already exists.");
+    const changes = [
+      { path: file.path, mode: source.mode, type: "blob", sha: null },
+      { path: destination, mode: source.mode, type: "blob", sha: source.sha }
+    ];
+    await commitRename(changes, `Rename ${file.path} to ${destination}`);
+    showStatus(`Renamed "${file.name}" to "${name}".`);
+  });
+}
+
+async function renameFolder(folder, proposedName) {
+  const name = proposedName.trim();
+  if (!validName(name) || name.startsWith(".")) {
+    showError(new Error("Enter a valid folder name that does not start with a dot or contain slashes or control characters."));
+    return;
+  }
+  if (name === folder.name) return;
+  const oldPrefix = `media/${folder.id}/`;
+  const expected = tree.filter((entry) => entry.path.startsWith(oldPrefix) && entry.type !== "tree")
+    .map((entry) => `${entry.path}\0${entry.sha}\0${entry.mode}`).sort();
+  await mutate(async () => {
+    await refresh();
+    const entries = tree.filter((entry) => entry.path.startsWith(oldPrefix) && entry.type !== "tree");
+    const actual = entries.map((entry) => `${entry.path}\0${entry.sha}\0${entry.mode}`).sort();
+    if (!actual.length || JSON.stringify(expected) !== JSON.stringify(actual)) throw new Error("The folder has changed or no longer exists. Please try again.");
+    if (entries.some((entry) => entry.type !== "blob")) throw new Error("This folder contains unsupported Git entries and cannot be renamed here.");
+    const newId = folder.parentId ? `${folder.parentId}/${name}` : name;
+    const newPrefix = `media/${newId}/`;
+    if (tree.some((entry) => entry.path === `media/${newId}` || entry.path.startsWith(newPrefix))) throw new Error("A file or folder with that name already exists.");
+    const changes = entries.flatMap((entry) => [
+      { path: entry.path, mode: entry.mode, type: "blob", sha: null },
+      { path: newPrefix + entry.path.slice(oldPrefix.length), mode: entry.mode, type: "blob", sha: entry.sha }
+    ]);
+    await commitRename(changes, `Rename folder ${folder.id} to ${newId}`);
+    if (selectedFolder === folder.id || selectedFolder?.startsWith(`${folder.id}/`)) {
+      selectedFolder = newId + selectedFolder.slice(folder.id.length);
+      updateFolderUrl(selectedFolder, true);
+    }
+    for (const id of [...collapsedFolders]) {
+      if (typeof id === "string" && (id === folder.id || id.startsWith(`${folder.id}/`))) {
+        collapsedFolders.delete(id);
+        collapsedFolders.add(newId + id.slice(folder.id.length));
+      }
+    }
+    showStatus(`Renamed folder "${folder.name}" to "${name}". Old folder links will no longer work.`);
+  });
+}
+
+async function commitRename(changes, message) {
+  const commit = await api(`/git/commits/${head}`);
+  const nextTree = await api("/git/trees", { method: "POST", body: JSON.stringify({ base_tree: commit.tree.sha, tree: changes }) });
+  const nextCommit = await api("/git/commits", { method: "POST", body: JSON.stringify({ message, tree: nextTree.sha, parents: [head] }) });
+  await api(`/git/refs/heads/${branch}`, { method: "PATCH", body: JSON.stringify({ sha: nextCommit.sha, force: false }) });
 }
 
 async function moveFile(file, folderId) {
