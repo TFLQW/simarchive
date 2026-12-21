@@ -178,6 +178,7 @@ function render() {
   $("#page-title").textContent = currentFolder ? currentFolder.name : "All files";
   $("#breadcrumb").textContent = selectedFolder || "All files";
   $("#page-description").textContent = selectedFolder ? `Files in “${selectedFolder}”.` : "Organize your experiments and capture every moment of inspiration.";
+  $("#contents-description").textContent = selectedFolder ? "Files and subfolders in this folder." : "All your experiment records, in one place.";
   $("#new-folder").title = selectedFolder ? `New subfolder in ${selectedFolder}` : "New folder";
   $("#new-folder").setAttribute("aria-label", $("#new-folder").title);
   renderFiles();
@@ -188,14 +189,38 @@ function renderFiles() {
   gallery.replaceChildren();
   const query = $("#search").value.trim().toLocaleLowerCase();
   const visible = files.filter((file) => (selectedFolder === null || file.folderId === selectedFolder) && file.name.toLocaleLowerCase().includes(query));
-  $("#file-count").textContent = visible.length;
-  $("#empty").hidden = visible.length > 0;
-  $("#empty-title").textContent = query ? "No matching files" : "No files yet";
+  const childFolders = selectedFolder === null ? [] : folders.filter((folder) => folder.parentId === selectedFolder && folder.name.toLocaleLowerCase().includes(query));
+  $("#file-count").textContent = visible.length + childFolders.length;
+  $("#empty").hidden = query ? visible.length + childFolders.length > 0 : visible.length > 0;
+  $("#empty-title").textContent = query ? "No matching files or folders" : selectedFolder ? "No files in this folder yet" : "No files yet";
   $("#empty-description").textContent = query ? "Try a different file name." : selectedFolder ? "Add a file or create a subfolder to get started." : "Create a folder and upload your first simulation.";
   $("#empty-actions").hidden = Boolean(query);
   $("#empty-new-file").hidden = !selectedFolder || Boolean(query);
   $("#empty-new-subfolder").hidden = !selectedFolder || Boolean(query);
   $("#empty-new-folder").hidden = Boolean(selectedFolder) || Boolean(query);
+  for (const folder of childFolders) {
+    const card = element("article", "card folder-card");
+    const open = element("button", "folder-card-open");
+    open.type = "button";
+    open.setAttribute("aria-label", `Open folder ${folder.name}`);
+    const cover = element("span", "folder-card-cover");
+    cover.append(element("span", "folder-card-icon", "▱"), element("span", "folder-card-label", "FOLDER"));
+    open.append(cover);
+    open.addEventListener("click", () => {
+      selectedFolder = folder.id;
+      $("#search").value = "";
+      clearError();
+      render();
+    });
+    const body = element("div", "card-body");
+    const title = element("strong", "folder-card-title", folder.name);
+    title.title = folder.id;
+    const fileCount = files.filter((file) => file.folderId === folder.id).length;
+    const subfolderCount = folders.filter((item) => item.parentId === folder.id).length;
+    body.append(title, element("div", "card-meta", `${fileCount} ${fileCount === 1 ? "file" : "files"} · ${subfolderCount} ${subfolderCount === 1 ? "subfolder" : "subfolders"}`));
+    card.append(open, body);
+    gallery.append(card);
+  }
   for (const file of visible) {
     const card = element("article", "card");
     card.draggable = true;
