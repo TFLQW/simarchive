@@ -114,6 +114,12 @@ function render() {
     select.addEventListener("click", () => { selectedFolder = folder.id; $("#search").value = ""; clearError(); render(); });
     row.append(select);
     if (folder.id !== null) {
+      const addChild = element("button", "icon-button folder-menu folder-add", "＋");
+      addChild.type = "button";
+      addChild.setAttribute("aria-label", `Add subfolder to ${folder.id}`);
+      addChild.title = `Add subfolder to ${folder.id}`;
+      addChild.addEventListener("click", () => createFolder(folder.id));
+      row.append(addChild);
       const remove = element("button", "icon-button folder-menu", "×");
       remove.type = "button";
       remove.setAttribute("aria-label", `Delete folder ${folder.id}`);
@@ -185,9 +191,8 @@ function putContent(path, content, message) {
   return api(`/contents/${encodedPath(path)}`, { method: "PUT", body: JSON.stringify({ message, content, branch }) });
 }
 
-async function createFolder() {
+async function createFolder(parentId = selectedFolder) {
   if (busy || !requireToken()) return;
-  const parentId = selectedFolder;
   const input = prompt(parentId ? `Enter a subfolder name inside “${parentId}”:` : "Enter a folder name:");
   if (input === null) return;
   const name = input.trim();
@@ -289,7 +294,7 @@ $("#auth-form").addEventListener("submit", async (event) => {
     await refresh();
   } catch (error) { token = ""; showError(error); $("#auth").close(); }
 });
-$("#new-folder").addEventListener("click", createFolder);
+$("#new-folder").addEventListener("click", () => createFolder(selectedFolder));
 $("#upload-button").addEventListener("click", chooseFiles);
 $("#empty-action").addEventListener("click", () => selectedFolder ? createFolder() : folders.length ? chooseFiles() : createFolder());
 $("#file-input").addEventListener("change", upload);
