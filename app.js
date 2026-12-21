@@ -69,13 +69,34 @@ async function refresh() {
   for (const entry of tree) {
     if (entry.type !== "blob" || !entry.path.startsWith("media/")) continue;
     const parts = entry.path.split("/");
-    if (parts.length !== 3) continue;
-    folderNames.add(parts[1]);
-    if (parts[2] === ".folder") continue;
-    if (!/\.(gif|mp4|webm|mov|m4v|ogv)$/i.test(parts[2])) continue;
-    files.push({ name: parts[2], folderId: parts[1], path: entry.path, sha: entry.sha, size: entry.size || 0, kind: /\.gif$/i.test(parts[2]) ? "gif" : "video" });
+    if (parts.length < 3) continue;
+    const folderParts = parts.slice(1, -1);
+    for (let depth = 1; depth <= folderParts.length; depth++) folderNames.add(folderParts.slice(0, depth).join("/"));
+    const name = parts[parts.length - 1];
+    if (name === ".folder") continue;
+    if (!/\.(gif|mp4|webm|mov|m4v|ogv)$/i.test(name)) continue;
+    files.push({ name, folderId: folderParts.join("/"), path: entry.path, sha: entry.sha, size: entry.size || 0, kind: /\.gif$/i.test(name) ? "gif" : "video" });
   }
-  folders = [...folderNames].sort((a, b) => a.localeCompare(b, "zh-CN")).map((name) => ({ id: name, name }));
+  const folderById = new Map([...folderNames].map((id) => {
+    const segments = id.split("/");
+    return [id, { id, name: segments[segments.length - 1], parentId: segments.slice(0, -1).join("/") || null, depth: segments.length - 1 }];
+  }));
+  const children = new Map();
+  for (const folder of folderById.values()) {
+    const siblings = children.get(folder.parentId) || [];
+    siblings.push(folder);
+    children.set(folder.parentId, siblings);
+  }
+  folders = [];
+  function appendChildren(parentId) {
+    const siblings = children.get(parentId) || [];
+    siblings.sort((a, b) => a.name.localeCompare(b.name, "en"));
+    for (const folder of siblings) {
+      folders.push(folder);
+      appendChildren(folder.id);
+    }
+  }
+  appendChildren(null);
   if (selectedFolder !== null && !folderNames.has(selectedFolder)) selectedFolder = null;
   render();
 }
@@ -83,10 +104,11 @@ async function refresh() {
 function render() {
   const nav = $("#folders");
   nav.replaceChildren();
-  for (const folder of [{ id: null, name: "All files" }, ...folders]) {
+  for (const folder of [{ id: null, name: "All files", depth: 0 }, ...folders]) {
     const row = element("div", `folder-row${selectedFolder === folder.id ? " active" : ""}`);
     const select = element("button", "folder-select");
     select.type = "button";
+    select.style.paddingLeft = `${9 + folder.depth * 14}px`;
     select.append(element("span", "folder-icon", folder.id === null ? "▦" : "▱"), element("span", "folder-name", folder.name));
     select.append(element("span", "folder-count", String(folder.id === null ? files.length : files.filter((file) => file.folderId === folder.id).length)));
     select.addEventListener("click", () => { selectedFolder = folder.id; $("#search").value = ""; clearError(); render(); });
@@ -94,15 +116,18 @@ function render() {
     if (folder.id !== null) {
       const remove = element("button", "icon-button folder-menu", "×");
       remove.type = "button";
-      remove.setAttribute("aria-label", `Delete folder ${folder.name}`);
+      remove.setAttribute("aria-label", `Delete folder ${folder.id}`);
       remove.addEventListener("click", () => deleteFolder(folder));
       row.append(remove);
     }
     nav.append(row);
   }
-  $("#page-title").textContent = selectedFolder || "All files";
+  const currentFolder = folders.find((folder) => folder.id === selectedFolder);
+  $("#page-title").textContent = currentFolder ? currentFolder.name : "All files";
   $("#breadcrumb").textContent = selectedFolder || "All files";
-  $("#page-description").textContent = selectedFolder ? "Experiment records in this folder." : "Organize your experiments and capture every moment of inspiration.";
+  $("#page-description").textContent = selectedFolder ? `Files in “${selectedFolder}”.` : "Organize your experiments and capture every moment of inspiration.";
+  $("#new-folder").title = selectedFolder ? `New subfolder in ${selectedFolder}` : "New folder";
+  $("#new-folder").setAttribute("aria-label", $("#new-folder").title);
   renderFiles();
 }
 
@@ -116,7 +141,7 @@ function renderFiles() {
   $("#empty-title").textContent = query ? "No matching files" : "No files yet";
   $("#empty-description").textContent = query ? "Try a different file name." : folders.length ? "Select a folder and upload a simulation." : "Create a folder and upload your first simulation.";
   $("#empty-action").hidden = Boolean(query);
-  $("#empty-action").textContent = folders.length ? "＋ Upload files" : "＋ New folder";
+  $("#empty-action").textContent = selectedFolder ? "＋ New subfolder" : folders.length ? "＋ Upload files" : "＋ New folder";
   for (const file of visible) {
     const card = element("article", "card");
     const button = element("button", "card-preview");
@@ -162,14 +187,16 @@ function putContent(path, content, message) {
 
 async function createFolder() {
   if (busy || !requireToken()) return;
-  const input = prompt("Enter a folder name:");
+  const parentId = selectedFolder;
+  const input = prompt(parentId ? `Enter a subfolder name inside “${parentId}”:` : "Enter a folder name:");
   if (input === null) return;
   const name = input.trim();
   if (!validName(name) || name.startsWith(".")) { showError(new Error("Invalid folder name: it cannot start with a dot or contain slashes or control characters, and cannot exceed 180 bytes.")); return; }
-  if (folders.some((folder) => folder.name === name)) { showError(new Error("A folder with this name already exists.")); return; }
+  const folderId = parentId ? `${parentId}/${name}` : name;
+  if (folders.some((folder) => folder.id === folderId)) { showError(new Error("A folder with this name already exists here.")); return; }
   await mutate(async () => {
-    await putContent(`media/${name}/.folder`, btoa("SimArchive folder\n"), `Create folder ${name}`);
-    selectedFolder = name;
+    await putContent(`media/${folderId}/.folder`, btoa("SimArchive folder\n"), `Create folder ${folderId}`);
+    selectedFolder = folderId;
     $("#search").value = "";
   });
 }
@@ -177,7 +204,7 @@ async function createFolder() {
 async function deleteFolder(folder) {
   if (busy || !requireToken()) return;
   const entries = tree.filter((entry) => entry.type === "blob" && entry.path.startsWith(`media/${folder.id}/`));
-  if (!confirm(`Delete the folder "${folder.name}" and all its files? Deleted content will remain in Git history.`)) return;
+  if (!confirm(`Delete "${folder.id}" and all its subfolders and files? Deleted content will remain in Git history.`)) return;
   await mutate(async () => {
     const commit = await api(`/git/commits/${head}`);
     const nextTree = await api("/git/trees", { method: "POST", body: JSON.stringify({ base_tree: commit.tree.sha, tree: entries.map((entry) => ({ path: entry.path, mode: entry.mode, type: "blob", sha: null })) }) });
@@ -264,7 +291,7 @@ $("#auth-form").addEventListener("submit", async (event) => {
 });
 $("#new-folder").addEventListener("click", createFolder);
 $("#upload-button").addEventListener("click", chooseFiles);
-$("#empty-action").addEventListener("click", () => folders.length ? chooseFiles() : createFolder());
+$("#empty-action").addEventListener("click", () => selectedFolder ? createFolder() : folders.length ? chooseFiles() : createFolder());
 $("#file-input").addEventListener("change", upload);
 $("#search").addEventListener("input", renderFiles);
 $("#close-preview").addEventListener("click", () => $("#preview").close());
