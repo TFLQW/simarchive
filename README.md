@@ -16,11 +16,11 @@ GitHub Pages 网页，用文件夹分类展示此公开仓库中的实验视频�
 
 ## 私密文件夹
 
-需要隐藏的文件夹存放在单独的**私有**仓库 `TFLQW/simarchive-private` 中，目录结构与本仓库相同（`media/文件夹/文件`）。未输入令牌时，网页不会显示这些文件夹；权限由 GitHub 校验，而不是由网页代码校验。
+需要隐藏的文件夹存放在单独的**私有**仓库 `TFLQW/sim-archive-private` 中，目录结构与本仓库相同（`media/文件夹/文件`）。未输入令牌时，网页不会显示这些文件夹；权限由 GitHub 校验，而不是由网页代码校验。
 
-1. 在 GitHub 新建仓库 `simarchive-private`，选择 Private，默认分支为 `main`。不需要开启 Pages。仓库名可在 `app.js` 的 `privateRepo` 中修改。
-2. 自己管理用的令牌：fine-grained token，选择 `simarchive` 和 `simarchive-private`，Contents 设为 Read and write。
-3. 给他人查看用的令牌：另建一个 fine-grained token，只选择 `simarchive-private`，Contents 设为 **Read-only**，并设置过期时间。撤销该令牌即可收回权限。不要分享可写令牌。
+1. 在 GitHub 新建仓库 `sim-archive-private`，选择 Private，默认分支为 `main`。不需要开启 Pages。仓库名可在 `app.js` 的 `privateRepo` 中修改。
+2. 自己管理用的令牌：fine-grained token，选择 `simarchive` 和 `sim-archive-private`，Contents 设为 Read and write。
+3. 给他人查看用的令牌：另建一个 fine-grained token，只选择 `sim-archive-private`，Contents 设为 **Read-only**，并设置过期时间。撤销该令牌即可收回权限。不要分享可写令牌。
 4. 输入令牌后，左侧出现 `🔒 Private`，可在其中新建文件夹、上传、改名和删除。把公开文件拖进去会将其移动到私有仓库。点击 Disconnect 或刷新页面后重新隐藏。
 5. 用同时可写两个仓库的令牌连接后，每个文件上会显示 `Private` / `Public` 标签，左侧每个文件夹旁会显示 `🔒` / `🌐` 图标，点击并确认即可切换。公开后访客可以查看和下载，但不能修改。切换时保留相同的文件夹路径，同名文件不会被覆盖。
 6. 未输入令牌的访客看不到上传、新建、改名、删除和切换按钮。

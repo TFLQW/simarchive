@@ -7,7 +7,7 @@ const branch = "main";
 const apiRoot = `https://api.github.com/repos/${owner}/${repo}`;
 // Hidden folders live in this PRIVATE repository. GitHub itself refuses to list
 // or serve them without a valid token; nothing secret is stored in this page.
-const privateRepo = "simarchive-private";
+const privateRepo = "sim-archive-private";
 const privateApiRoot = `https://api.github.com/repos/${owner}/${privateRepo}`;
 const privateRoot = "@private";
 const maxFileSize = 50 * 1024 * 1024;
