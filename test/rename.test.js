@@ -11,6 +11,9 @@ const source = fs.readFileSync(path.join(__dirname, "../app.js"), "utf8");
 const renameSource = source.slice(source.indexOf("async function renameFile("), source.indexOf("\nasync function moveFile("));
 const validNameSource = source.slice(source.indexOf("function validName("), source.indexOf("\nfunction requireToken()"));
 
+const helpers = 'const privateRoot = "@private";\n' + source.slice(source.indexOf("function isPrivateId("), source.indexOf("function updateFolderUrl("))
+  + source.slice(source.indexOf("async function commitChanges("), source.indexOf("async function moveFile("));
+
 function setup(entries, selection = null) {
   const requests = [];
   const errors = [];
@@ -32,7 +35,7 @@ function setup(entries, selection = null) {
       throw new Error(`Unexpected API request: ${route}`);
     }
   });
-  vm.runInContext(validNameSource + "\n" + renameSource, context);
+  vm.runInContext(helpers + validNameSource + "\n" + renameSource, context);
   return { context, requests, errors, urls };
 }
 

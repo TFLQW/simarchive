@@ -9,6 +9,9 @@ const vm = require("node:vm");
 const source = fs.readFileSync(path.join(__dirname, "../app.js"), "utf8");
 const moveSource = source.slice(source.indexOf("async function moveFile("), source.indexOf("\nfunction chooseFiles()"));
 
+const helpers = 'const privateRoot = "@private";\n' + source.slice(source.indexOf("function isPrivateId("), source.indexOf("function updateFolderUrl("))
+  + source.slice(source.indexOf("async function commitChanges("), source.indexOf("async function moveFile("));
+
 function setup(entries) {
   const requests = [];
   const statuses = [];
@@ -29,7 +32,7 @@ function setup(entries) {
       throw new Error(`Unexpected API request: ${route}`);
     }
   });
-  vm.runInContext(moveSource, context);
+  vm.runInContext(helpers + moveSource, context);
   return { moveFile: context.moveFile, requests, statuses };
 }
 
