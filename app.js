@@ -5,12 +5,22 @@ const owner = "TFLQW";
 const repo = "simarchive";
 const branch = "main";
 const apiRoot = `https://api.github.com/repos/${owner}/${repo}`;
+// Hidden folders live in this PRIVATE repository. GitHub itself refuses to list
+// or serve them without a valid token; nothing secret is stored in this page.
+const privateRepo = "simarchive-private";
+const privateApiRoot = `https://api.github.com/repos/${owner}/${privateRepo}`;
+const privateRoot = "@private";
 const maxFileSize = 50 * 1024 * 1024;
 let token = "";
 let folders = [];
 let files = [];
 let tree = [];
 let head = "";
+let privateHead = "";
+let privateUnlocked = false;
+let authSession = 0;
+let thumbnailObserver = null;
+const privateMedia = new Map();
 let selectedFolder = null;
 let previewFile = null;
 let busy = false;
@@ -20,6 +30,10 @@ const collapsedFolders = new Set();
 
 function encodedPath(path) { return path.split("/").map(encodeURIComponent).join("/"); }
 function rawUrl(path) { return `https://raw.githubusercontent.com/${owner}/${repo}/${head}/${encodedPath(path)}`; }
+function isPrivateId(id) { return id === privateRoot || Boolean(id?.startsWith(`${privateRoot}/`)); }
+function isPrivatePath(path) { return path.startsWith(`media/${privateRoot}/`); }
+// In the page private files appear below media/@private/; in their own repository they are below media/.
+function repoPath(path) { return isPrivatePath(path) ? `media/${path.slice(`media/${privateRoot}/`.length)}` : path; }
 function updateFolderUrl(folderId, replace = false) {
   const url = new URL(window.location.href);
   if (folderId) url.searchParams.set("folder", folderId);
@@ -34,17 +48,52 @@ function selectFolder(folderId, updateUrl = true) {
   render();
 }
 
-async function api(path, options = {}) {
-  const headers = { Accept: "application/vnd.github+json", "X-GitHub-Api-Version": "2022-11-28" };
+async function api(path, options = {}, inPrivate = false, raw = false) {
+  const headers = { Accept: raw ? "application/vnd.github.raw+json" : "application/vnd.github+json", "X-GitHub-Api-Version": "2022-11-28" };
   if (token) headers.Authorization = `Bearer ${token}`;
   if (options.body) headers["Content-Type"] = "application/json";
-  const response = await fetch(`${apiRoot}${path}`, { ...options, headers, cache: "no-store" });
+  const response = await fetch(`${inPrivate ? privateApiRoot : apiRoot}${path}`, { ...options, headers, cache: "no-store" });
   if (!response.ok) {
     let detail = `GitHub request failed (${response.status})`;
     try { const data = await response.json(); if (data.message) detail += `: ${data.message}`; } catch (_) { /* Keep the HTTP status. */ }
-    throw new Error(detail);
+    const error = new Error(detail);
+    error.status = response.status;
+    throw error;
   }
+  if (raw) return response.blob();
   return response.status === 204 ? null : response.json();
+}
+
+const mediaTypes = { gif: "image/gif", mp4: "video/mp4", m4v: "video/mp4", webm: "video/webm", mov: "video/quicktime", ogv: "video/ogg" };
+// Private files need the Authorization header, so they are fetched and shown through an object URL.
+function mediaUrl(file) {
+  if (!isPrivatePath(file.path)) return Promise.resolve(rawUrl(file.path));
+  if (!privateMedia.has(file.sha)) {
+    const session = authSession;
+    const loading = api(`/git/blobs/${file.sha}`, {}, true, true).then((blob) => {
+      if (session !== authSession) throw new Error("The private library has been locked.");
+      const extension = file.name.slice(file.name.lastIndexOf(".") + 1).toLowerCase();
+      return URL.createObjectURL(new Blob([blob], { type: mediaTypes[extension] || "application/octet-stream" }));
+    });
+    privateMedia.set(file.sha, loading);
+    loading.catch(() => { if (privateMedia.get(file.sha) === loading) privateMedia.delete(file.sha); });
+  }
+  return privateMedia.get(file.sha);
+}
+function lockPrivate() {
+  authSession++;
+  token = "";
+  privateUnlocked = false;
+  privateHead = "";
+  for (const loading of privateMedia.values()) loading.then((url) => URL.revokeObjectURL(url), () => {});
+  privateMedia.clear();
+  if (previewFile && isPrivatePath(previewFile.path)) $("#preview").close();
+  if (isPrivateId(selectedFolder)) { selectedFolder = null; updateFolderUrl(null, true); }
+  tree = tree.filter((entry) => !isPrivatePath(entry.path));
+  buildLibrary();
+}
+function showLockedLink() {
+  showStatus("This link points to a private folder. Click Connect to GitHub and enter an access token to open it.");
 }
 
 function showError(error) {
@@ -118,7 +167,7 @@ function requireToken() {
 }
 
 function editName(node, name, onSave, extension = "") {
-  if (busy || !requireToken()) return;
+  if (busy || !token) return;
   const input = element("input", "rename-input");
   input.type = "text";
   input.value = name;
@@ -142,14 +191,36 @@ function editName(node, name, onSave, extension = "") {
   input.setSelectionRange(0, extension ? name.length - extension.length : name.length);
 }
 
-async function refresh() {
-  const ref = await api(`/git/ref/heads/${branch}`);
-  const nextHead = ref.object.sha;
-  const snapshot = await api(`/git/trees/${nextHead}?recursive=1`);
+async function loadTree(inPrivate) {
+  let ref;
+  try { ref = await api(`/git/ref/heads/${branch}`, {}, inPrivate); }
+  catch (error) {
+    if (inPrivate && error.status === 409) return { sha: "", entries: [] }; // Repository exists but has no commits yet.
+    throw error;
+  }
+  const snapshot = await api(`/git/trees/${ref.object.sha}?recursive=1`, {}, inPrivate);
   if (snapshot.truncated) throw new Error("GitHub returned an incomplete file list. Please reduce the number of files in the repository.");
-  tree = snapshot.tree;
-  head = nextHead;
+  return { sha: ref.object.sha, entries: snapshot.tree };
+}
+
+async function refresh() {
+  const session = authSession;
+  const [publicTree, privateTree] = await Promise.all([loadTree(false), privateUnlocked ? loadTree(true) : null]);
+  if (session !== authSession) return; // Connected or locked while loading; ignore the stale result.
+  head = publicTree.sha;
+  tree = publicTree.entries.filter((entry) => !isPrivatePath(entry.path));
+  if (privateTree) {
+    privateHead = privateTree.sha;
+    for (const entry of privateTree.entries) {
+      if (entry.path.startsWith("media/")) tree.push({ ...entry, path: `media/${privateRoot}/${entry.path.slice("media/".length)}` });
+    }
+  }
+  buildLibrary();
+}
+
+function buildLibrary() {
   const folderNames = new Set();
+  if (privateUnlocked) folderNames.add(privateRoot);
   files = [];
   for (const entry of tree) {
     if (entry.type !== "blob" || !entry.path.startsWith("media/")) continue;
@@ -164,7 +235,7 @@ async function refresh() {
   }
   const folderById = new Map([...folderNames].map((id) => {
     const segments = id.split("/");
-    return [id, { id, name: segments[segments.length - 1], parentId: segments.slice(0, -1).join("/") || null, depth: segments.length - 1 }];
+    return [id, { id, name: id === privateRoot ? "Private" : segments[segments.length - 1], parentId: segments.slice(0, -1).join("/") || null, depth: segments.length - 1 }];
   }));
   const children = new Map();
   for (const folder of folderById.values()) {
@@ -188,6 +259,7 @@ async function refresh() {
   const sharedFolder = new URLSearchParams(window.location.search).get("folder");
   if (sharedFolder !== null) {
     if (folderNames.has(sharedFolder)) selectedFolder = sharedFolder;
+    else if (isPrivateId(sharedFolder) && !privateUnlocked) { selectedFolder = null; showLockedLink(); }
     else {
       selectedFolder = null;
       updateFolderUrl(null, true);
@@ -201,6 +273,7 @@ async function refresh() {
 }
 
 function render() {
+  document.body.classList.toggle("readonly", !token); // Visitors only get browsing controls.
   const nav = $("#folders");
   nav.replaceChildren();
   const folderById = new Map(folders.map((folder) => [folder.id, folder]));
@@ -243,10 +316,10 @@ function render() {
     select.type = "button";
     select.style.paddingLeft = "4px";
     const folderName = element("span", "folder-name", folder.name);
-    select.append(element("span", "folder-icon", folder.id === null ? "▦" : "▱"), folderName);
+    select.append(element("span", "folder-icon", folder.id === null ? "▦" : folder.id === privateRoot ? "🔒" : "▱"), folderName);
     select.append(element("span", "folder-count", String(folder.id === null ? files.length : files.filter((file) => file.folderId === folder.id).length)));
     select.addEventListener("click", (event) => {
-      if (folder.id !== null && folder.id === selectedFolder && event.target === folderName) {
+      if (folder.id !== null && folder.id !== privateRoot && folder.id === selectedFolder && event.target === folderName) {
         editName(select, folder.name, (name) => renameFolder(folder, name));
       } else {
         selectFolder(folder.id);
@@ -261,11 +334,14 @@ function render() {
       addChild.title = `Add subfolder to ${folder.id}`;
       addChild.addEventListener("click", () => createFolder(folder.id));
       row.append(addChild);
-      const remove = element("button", "icon-button folder-menu", "×");
-      remove.type = "button";
-      remove.setAttribute("aria-label", `Delete folder ${folder.id}`);
-      remove.addEventListener("click", () => deleteFolder(folder));
-      row.append(remove);
+      if (folder.id !== privateRoot) {
+        if (privateUnlocked) row.append(visibilityButton(folder.id, () => setFolderVisibility(folder)));
+        const remove = element("button", "icon-button folder-menu", "×");
+        remove.type = "button";
+        remove.setAttribute("aria-label", `Delete folder ${folder.id}`);
+        remove.addEventListener("click", () => deleteFolder(folder));
+        row.append(remove);
+      }
     }
     nav.append(row);
   }
@@ -282,6 +358,14 @@ function render() {
 function renderFiles() {
   const gallery = $("#gallery");
   gallery.replaceChildren();
+  thumbnailObserver?.disconnect();
+  thumbnailObserver = new IntersectionObserver((entries) => {
+    for (const entry of entries) {
+      if (!entry.isIntersecting) continue;
+      thumbnailObserver.unobserve(entry.target);
+      entry.target.loadThumbnail();
+    }
+  }, { rootMargin: "200px" });
   const query = $("#search").value.trim().toLocaleLowerCase();
   const visible = files.filter((file) => (selectedFolder === null || file.folderId === selectedFolder) && file.name.toLocaleLowerCase().includes(query));
   const childFolders = selectedFolder === null ? [] : folders.filter((folder) => folder.parentId === selectedFolder && folder.name.toLocaleLowerCase().includes(query));
@@ -320,8 +404,8 @@ function renderFiles() {
   }
   for (const file of visible) {
     const card = element("article", "card");
-    card.draggable = true;
-    card.title = "Drag this file onto a folder to move it";
+    card.draggable = Boolean(token);
+    if (token) card.title = "Drag this file onto a folder to move it";
     card.addEventListener("dragstart", (event) => {
       if (busy || event.target.closest(".card-delete, .rename-input")) { event.preventDefault(); return; }
       draggedFile = file;
@@ -338,7 +422,12 @@ function renderFiles() {
     button.type = "button";
     button.setAttribute("aria-label", `Preview ${file.name}`);
     const media = document.createElement(file.kind === "gif" ? "img" : "video");
-    media.src = rawUrl(file.path);
+    if (!isPrivatePath(file.path)) media.src = rawUrl(file.path);
+    else if (file.kind === "gif" || privateMedia.has(file.sha)) {
+      // Private videos are only downloaded when opened, because the whole file is needed.
+      card.loadThumbnail = () => mediaUrl(file).then((url) => { media.src = url; }, () => {});
+      thumbnailObserver.observe(card);
+    }
     media.draggable = false;
     if (file.kind === "gif") media.alt = "";
     else { media.preload = "metadata"; media.muted = true; media.playsInline = true; }
@@ -360,7 +449,9 @@ function renderFiles() {
     remove.type = "button";
     remove.setAttribute("aria-label", `Delete file ${file.name}`);
     remove.addEventListener("click", () => deleteFile(file));
-    title.append(name, remove);
+    title.append(name);
+    if (privateUnlocked) title.append(visibilityButton(file.folderId, () => setFileVisibility(file), file.name));
+    title.append(remove);
     const meta = element("div", "card-meta");
     meta.append(element("span", "", `${file.folderId} · ${formatSize(file.size)}`), element("span", "file-type", file.kind === "gif" ? "GIF" : "VIDEO"));
     body.append(title, meta);
@@ -381,7 +472,7 @@ async function mutate(action) {
 }
 
 function putContent(path, content, message) {
-  return api(`/contents/${encodedPath(path)}`, { method: "PUT", body: JSON.stringify({ message, content, branch }) });
+  return api(`/contents/${encodedPath(repoPath(path))}`, { method: "PUT", body: JSON.stringify({ message, content, branch }) }, isPrivatePath(path));
 }
 
 async function createFolder(parentId = selectedFolder) {
@@ -390,6 +481,7 @@ async function createFolder(parentId = selectedFolder) {
   if (input === null) return;
   const name = input.trim();
   if (!validName(name) || name.startsWith(".")) { showError(new Error("Invalid folder name: it cannot start with a dot or contain slashes or control characters, and cannot exceed 180 bytes.")); return; }
+  if (!parentId && name === privateRoot) { showError(new Error("This folder name is reserved.")); return; }
   const folderId = parentId ? `${parentId}/${name}` : name;
   if (folders.some((folder) => folder.id === folderId)) { showError(new Error("A folder with this name already exists here.")); return; }
   await mutate(async () => {
@@ -405,17 +497,14 @@ async function deleteFolder(folder) {
   const entries = tree.filter((entry) => entry.type === "blob" && entry.path.startsWith(`media/${folder.id}/`));
   if (!confirm(`Delete "${folder.id}" and all its subfolders and files? Deleted content will remain in Git history.`)) return;
   await mutate(async () => {
-    const commit = await api(`/git/commits/${head}`);
-    const nextTree = await api("/git/trees", { method: "POST", body: JSON.stringify({ base_tree: commit.tree.sha, tree: entries.map((entry) => ({ path: entry.path, mode: entry.mode, type: "blob", sha: null })) }) });
-    const nextCommit = await api("/git/commits", { method: "POST", body: JSON.stringify({ message: `Delete folder ${folder.name}`, tree: nextTree.sha, parents: [head] }) });
-    await api(`/git/refs/heads/${branch}`, { method: "PATCH", body: JSON.stringify({ sha: nextCommit.sha, force: false }) });
+    await commitChanges(entries.map((entry) => ({ path: entry.path, mode: entry.mode, type: "blob", sha: null })), `Delete folder ${folder.name}`);
   });
 }
 
 async function deleteFile(file) {
   if (busy || !requireToken()) return;
   if (!confirm(`Delete "${file.name}"? Deleted content will remain in Git history.`)) return;
-  await mutate(() => api(`/contents/${encodedPath(file.path)}`, { method: "DELETE", body: JSON.stringify({ message: `Delete ${file.name}`, sha: file.sha, branch }) }));
+  await mutate(() => api(`/contents/${encodedPath(repoPath(file.path))}`, { method: "DELETE", body: JSON.stringify({ message: `Delete ${file.name}`, sha: file.sha, branch }) }, isPrivatePath(file.path)));
 }
 
 async function renameFile(file, proposedName) {
@@ -436,7 +525,7 @@ async function renameFile(file, proposedName) {
       { path: file.path, mode: source.mode, type: "blob", sha: null },
       { path: destination, mode: source.mode, type: "blob", sha: source.sha }
     ];
-    await commitRename(changes, `Rename ${file.path} to ${destination}`);
+    await commitChanges(changes, `Rename ${file.path} to ${destination}`);
     showStatus(`Renamed "${file.name}" to "${name}".`);
   });
 }
@@ -448,6 +537,7 @@ async function renameFolder(folder, proposedName) {
     return;
   }
   if (name === folder.name) return;
+  if (!folder.parentId && name === privateRoot) { showError(new Error("This folder name is reserved.")); return; }
   const oldPrefix = `media/${folder.id}/`;
   const expected = tree.filter((entry) => entry.path.startsWith(oldPrefix) && entry.type !== "tree")
     .map((entry) => `${entry.path}\0${entry.sha}\0${entry.mode}`).sort();
@@ -464,7 +554,7 @@ async function renameFolder(folder, proposedName) {
       { path: entry.path, mode: entry.mode, type: "blob", sha: null },
       { path: newPrefix + entry.path.slice(oldPrefix.length), mode: entry.mode, type: "blob", sha: entry.sha }
     ]);
-    await commitRename(changes, `Rename folder ${folder.id} to ${newId}`);
+    await commitChanges(changes, `Rename folder ${folder.id} to ${newId}`);
     if (selectedFolder === folder.id || selectedFolder?.startsWith(`${folder.id}/`)) {
       selectedFolder = newId + selectedFolder.slice(folder.id.length);
       updateFolderUrl(selectedFolder, true);
@@ -479,17 +569,29 @@ async function renameFolder(folder, proposedName) {
   });
 }
 
-async function commitRename(changes, message) {
-  const commit = await api(`/git/commits/${head}`);
-  const nextTree = await api("/git/trees", { method: "POST", body: JSON.stringify({ base_tree: commit.tree.sha, tree: changes }) });
-  const nextCommit = await api("/git/commits", { method: "POST", body: JSON.stringify({ message, tree: nextTree.sha, parents: [head] }) });
-  await api(`/git/refs/heads/${branch}`, { method: "PATCH", body: JSON.stringify({ sha: nextCommit.sha, force: false }) });
+// All paths in one commit must belong to the same repository.
+async function commitChanges(changes, message) {
+  const inPrivate = isPrivatePath(changes[0].path);
+  if (changes.some((change) => isPrivatePath(change.path) !== inPrivate)) throw new Error("Cannot change public and private folders in one commit.");
+  const parent = inPrivate ? privateHead : head;
+  const commit = await api(`/git/commits/${parent}`, {}, inPrivate);
+  const nextTree = await api("/git/trees", { method: "POST", body: JSON.stringify({ base_tree: commit.tree.sha, tree: changes.map((change) => ({ ...change, path: repoPath(change.path) })) }) }, inPrivate);
+  const nextCommit = await api("/git/commits", { method: "POST", body: JSON.stringify({ message, tree: nextTree.sha, parents: [parent] }) }, inPrivate);
+  await api(`/git/refs/heads/${branch}`, { method: "PATCH", body: JSON.stringify({ sha: nextCommit.sha, force: false }) }, inPrivate);
 }
 
 async function moveFile(file, folderId) {
   if (file.folderId === folderId) {
     showStatus("The file is already in this folder.");
     return;
+  }
+  const fromPrivate = isPrivateId(file.folderId);
+  const crossing = fromPrivate !== isPrivateId(folderId);
+  if (crossing) {
+    if (!requireToken()) return;
+    if (!confirm(fromPrivate
+      ? `Make "${file.name}" PUBLIC? Anyone will be able to see and download it.`
+      : `Move "${file.name}" to the private library? Older copies stay in the public repository's Git history until that history is rewritten.`)) return;
   }
   await mutate(async () => {
     await refresh();
@@ -498,19 +600,89 @@ async function moveFile(file, folderId) {
     if (!folders.some((folder) => folder.id === folderId)) throw new Error("The destination folder no longer exists.");
     const destination = `media/${folderId}/${file.name}`;
     if (tree.some((entry) => entry.path === destination)) throw new Error("A file or folder with the same name already exists in the destination.");
-    const changes = [
-      { path: file.path, mode: source.mode, type: "blob", sha: null },
-      { path: destination, mode: source.mode, type: "blob", sha: source.sha }
-    ];
+    const changes = [{ path: file.path, mode: source.mode, type: "blob", sha: null }];
+    if (!crossing) changes.push({ path: destination, mode: source.mode, type: "blob", sha: source.sha });
     const marker = `media/${file.folderId}/.folder`;
     if (!tree.some((entry) => entry.path === marker)) {
       changes.push({ path: marker, mode: "100644", type: "blob", content: "SimArchive folder\n" });
     }
-    const commit = await api(`/git/commits/${head}`);
-    const nextTree = await api("/git/trees", { method: "POST", body: JSON.stringify({ base_tree: commit.tree.sha, tree: changes }) });
-    const nextCommit = await api("/git/commits", { method: "POST", body: JSON.stringify({ message: `Move ${file.name} to ${folderId}`, tree: nextTree.sha, parents: [head] }) });
-    await api(`/git/refs/heads/${branch}`, { method: "PATCH", body: JSON.stringify({ sha: nextCommit.sha, force: false }) });
+    if (crossing) {
+      // Different repositories cannot share a commit: copy first, then remove the original.
+      const blob = await api(`/git/blobs/${source.sha}`, {}, fromPrivate);
+      await putContent(destination, blob.content.replace(/\s/g, ""), `Add ${file.name}`);
+      try { await commitChanges(changes, `Remove ${file.name}`); }
+      catch (error) { throw new Error(`The file was copied, but the original could not be removed, so both copies exist. ${error.message}`); }
+    } else await commitChanges(changes, `Move ${file.name} to ${folderId}`);
     showStatus(`Moved "${file.name}" to "${folderId}".`);
+  });
+}
+
+function visibilityButton(folderId, onClick, fileName) {
+  const hidden = isPrivateId(folderId);
+  const button = element("button", `visibility-button ${hidden ? "is-private" : "is-public"}`, fileName ? (hidden ? "Private" : "Public") : (hidden ? "🔒" : "🌐"));
+  button.type = "button";
+  button.title = hidden ? "Private: only visible with a token. Click to make public (read-only for visitors)." : "Public: visitors can view it. Click to make private.";
+  button.setAttribute("aria-label", `Make ${fileName || folderId} ${hidden ? "public" : "private"}`);
+  button.addEventListener("click", onClick);
+  return button;
+}
+// A private folder "@private/A/B" and the public folder "A/B" are counterparts.
+function counterpartId(folderId) { return isPrivateId(folderId) ? folderId.slice(privateRoot.length + 1) : `${privateRoot}/${folderId}`; }
+function confirmVisibility(label, toPublic) {
+  return confirm(toPublic
+    ? `Make ${label} PUBLIC? Anyone will be able to view and download it. Making it private again later will not remove it from the public Git history.`
+    : `Make ${label} private? Visitors will no longer see it here, but older copies stay in the public repository's Git history until that history is rewritten.`);
+}
+function setFileVisibility(file) {
+  const toPublic = isPrivateId(file.folderId);
+  if (toPublic && file.folderId === privateRoot) { showError(new Error("Move this file into a folder inside Private before making it public.")); return; }
+  if (busy || !requireToken() || !confirmVisibility(`"${file.name}"`, toPublic)) return;
+  return transfer((entry) => entry.path === file.path, [file], toPublic, file.name, `media/${file.folderId}/.folder`);
+}
+async function setFolderVisibility(folder) {
+  const toPublic = isPrivateId(folder.id);
+  const inside = files.filter((file) => file.folderId === folder.id || file.folderId.startsWith(`${folder.id}/`));
+  if (busy || !requireToken() || !confirmVisibility(`folder "${folder.name}" with its subfolders and ${inside.length} file(s)`, toPublic)) return;
+  await transfer((entry) => entry.path.startsWith(`media/${folder.id}/`), inside, toPublic, folder.name);
+}
+// Copies everything into the other repository in one commit, then removes the originals in one commit.
+function transfer(matches, expected, toPublic, label, keepMarker) {
+  return mutate(async () => {
+    await refresh();
+    if (!toPublic && !privateHead) {
+      await putContent(`media/${privateRoot}/.folder`, btoa("SimArchive folder\n"), "Create private library");
+      await refresh();
+    }
+    const entries = tree.filter((entry) => entry.type === "blob" && matches(entry));
+    const shown = entries.filter((entry) => files.some((file) => file.path === entry.path));
+    if (!entries.length || shown.length !== expected.length || expected.some((file) => !entries.some((entry) => entry.path === file.path && entry.sha === file.sha))) {
+      throw new Error("The content has changed or no longer exists. Please try again.");
+    }
+    const target = (path) => {
+      const relative = path.slice("media/".length);
+      return `media/${toPublic ? relative.slice(privateRoot.length + 1) : `${privateRoot}/${relative}`}`;
+    };
+    const existing = new Set(tree.map((entry) => entry.path));
+    const copies = entries.filter((entry) => !(entry.path.endsWith("/.folder") && existing.has(target(entry.path))));
+    const conflict = copies.find((entry) => existing.has(target(entry.path)));
+    if (conflict) throw new Error(`"${target(conflict.path).slice("media/".length)}" already exists. Rename one of them first.`);
+    const additions = [];
+    for (const [index, entry] of copies.entries()) {
+      showStatus(`Copying ${index + 1}/${copies.length}…`);
+      const blob = await api(`/git/blobs/${entry.sha}`, {}, toPublic);
+      const created = await api("/git/blobs", { method: "POST", body: JSON.stringify({ content: blob.content.replace(/\s/g, ""), encoding: "base64" }) }, !toPublic);
+      additions.push({ path: target(entry.path), mode: entry.mode, type: "blob", sha: created.sha });
+    }
+    if (additions.length) await commitChanges(additions, `Add ${label}`);
+    const removals = entries.map((entry) => ({ path: entry.path, mode: entry.mode, type: "blob", sha: null }));
+    if (keepMarker && !existing.has(keepMarker)) removals.push({ path: keepMarker, mode: "100644", type: "blob", content: "SimArchive folder\n" });
+    try { await commitChanges(removals, `Remove ${label}`); }
+    catch (error) { throw new Error(`The content was copied, but the original could not be removed, so both copies exist. ${error.message}`); }
+    if (!keepMarker && selectedFolder && entries.some((entry) => entry.path.startsWith(`media/${selectedFolder}/`))) {
+      selectedFolder = counterpartId(selectedFolder);
+      updateFolderUrl(selectedFolder, true);
+    }
+    showStatus(`"${label}" is now ${toPublic ? "public (read-only for visitors)" : "private"}.`);
   });
 }
 
@@ -563,37 +735,61 @@ async function uploadFiles(chosen, folderId) {
   });
 }
 
-function openPreview(file) {
+async function openPreview(file) {
   previewFile = file;
   $("#preview-title").textContent = file.name;
   $("#preview-details").textContent = formatSize(file.size);
   const media = document.createElement(file.kind === "gif" ? "img" : "video");
-  media.src = rawUrl(file.path);
   if (file.kind === "gif") media.alt = file.name;
   else { media.controls = true; media.playsInline = true; }
-  $("#preview-media").replaceChildren(media);
+  $("#preview-media").replaceChildren(isPrivatePath(file.path) ? element("span", "preview-loading", "Loading private file…") : media);
   $("#preview").showModal();
+  try {
+    const url = await mediaUrl(file);
+    if (previewFile !== file) return;
+    media.src = url;
+    $("#preview-media").replaceChildren(media);
+  } catch (error) {
+    if (previewFile === file) { $("#preview").close(); showError(error); }
+  }
 }
 
 $("#connect").addEventListener("click", () => {
-  if (token) { token = ""; $("#connect").textContent = "Connect to GitHub"; $("#connection-status").textContent = "Disconnected. Browse public files without signing in."; }
+  if (token) { lockPrivate(); clearError(); $("#connect").textContent = "Connect to GitHub"; $("#connection-status").textContent = "Disconnected. Browse public files without signing in."; refresh().catch(showError); }
   else $("#auth").showModal();
 });
 $("#close-auth").addEventListener("click", () => $("#auth").close());
 $("#auth").addEventListener("close", () => { $("#token").value = ""; });
 $("#auth-form").addEventListener("submit", async (event) => {
   event.preventDefault();
-  token = $("#token").value.trim();
-  if (!token) return;
+  const entered = $("#token").value.trim();
+  if (!entered) return;
+  const session = ++authSession;
+  token = entered;
   try {
-    const info = await api("");
-    if (!info.permissions || !info.permissions.push) throw new Error("This token does not have write access to the repository.");
+    const [info, privateInfo] = await Promise.all([
+      api(""),
+      // GitHub answers 403/404 when the token cannot see the private repository.
+      api("", {}, true).catch((error) => { if (error.status === 403 || error.status === 404) return null; throw error; })
+    ]);
+    if (session !== authSession) return;
+    const canWrite = Boolean(info.permissions?.push);
+    if (!privateInfo && !canWrite) throw new Error("This token cannot open the private folders or write to the repository.");
+    if (privateInfo && !privateInfo.private) throw new Error(`${owner}/${privateRepo} is a public repository. Make it private before using it for hidden folders.`);
+    privateUnlocked = Boolean(privateInfo);
     $("#auth").close();
     $("#connect").textContent = "Disconnect from GitHub";
-    $("#connection-status").textContent = "Connected. The token is cleared when you close or refresh this page.";
+    $("#connection-status").textContent = `${privateUnlocked ? "Connected. Private folders are unlocked." : "Connected. This token has no access to private folders."} The token is cleared when you close or refresh this page.`;
     clearError();
     await refresh();
-  } catch (error) { token = ""; showError(error); $("#auth").close(); }
+  } catch (error) {
+    if (session !== authSession) return;
+    lockPrivate();
+    $("#connect").textContent = "Connect to GitHub";
+    $("#connection-status").textContent = "Browse public files without signing in.";
+    $("#auth").close();
+    showError(error);
+  }
 });
 $("#new-folder").addEventListener("click", () => createFolder(selectedFolder));
 $("#upload-button").addEventListener("click", chooseFiles);
@@ -606,8 +802,11 @@ window.addEventListener("popstate", () => {
   const folderId = new URLSearchParams(window.location.search).get("folder");
   if (folderId && !folders.some((folder) => folder.id === folderId)) {
     selectedFolder = null;
-    updateFolderUrl(null, true);
-    showError(new Error("This folder link is no longer valid because the folder does not exist."));
+    if (isPrivateId(folderId) && !privateUnlocked) showLockedLink();
+    else {
+      updateFolderUrl(null, true);
+      showError(new Error("This folder link is no longer valid because the folder does not exist."));
+    }
   } else {
     selectedFolder = folderId;
     clearError();
@@ -658,7 +857,7 @@ $("#download").addEventListener("click", async () => {
   if (!previewFile) return;
   const file = previewFile;
   try {
-    const response = await fetch(rawUrl(file.path));
+    const response = await fetch(await mediaUrl(file));
     if (!response.ok) throw new Error(`Download failed (${response.status})`);
     const url = URL.createObjectURL(await response.blob());
     const link = document.createElement("a");

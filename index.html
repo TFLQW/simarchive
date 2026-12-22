@@ -16,8 +16,8 @@
       <nav id="folders" aria-label="Folders"></nav>
       <div class="sidebar-bottom">
         <button id="connect" class="secondary-button">Connect to GitHub</button>
-        <p id="connection-status">Browse public files without signing in. Uploading or deleting requires a repository write token.</p>
-        <p>This repository and its uploaded files are public. Do not upload sensitive content.</p>
+        <p id="connection-status">Browse public files without signing in.</p>
+        <p class="owner-note">Everything outside the 🔒 Private folder is public. Do not upload sensitive content there.</p>
       </div>
     </aside>
     <main>
@@ -38,6 +38,6 @@
     </main>
   </div>
   <dialog id="preview"><div class="dialog-header"><div><span class="dialog-eyebrow">FILE PREVIEW</span><h2 id="preview-title"></h2></div><button id="close-preview" class="icon-button" aria-label="Close preview">✕</button></div><div id="preview-media"></div><div class="dialog-footer"><span id="preview-details"></span><button id="download" class="secondary-button">Download original ↓</button></div></dialog>
-  <dialog id="auth"><form id="auth-form"><div class="dialog-header"><div><span class="dialog-eyebrow">GITHUB CONNECTION</span><h2>Enter access token</h2></div><button type="button" id="close-auth" class="icon-button" aria-label="Close">✕</button></div><p class="auth-copy">Use a fine-grained token with Contents read and write access to this repository only. The token is kept in this page's memory and must be re-entered after refreshing or closing the page. Do not share it.</p><label class="auth-label" for="token">GitHub token</label><input id="token" type="password" autocomplete="off" required placeholder="Enter your GitHub token"><div class="dialog-footer"><a href="https://github.com/settings/personal-access-tokens/new" target="_blank" rel="noopener noreferrer">Create a fine-grained token ↗</a><button type="submit" class="primary-button">Connect</button></div></form></dialog>
+  <dialog id="auth"><form id="auth-form"><div class="dialog-header"><div><span class="dialog-eyebrow">GITHUB CONNECTION</span><h2>Enter access token</h2></div><button type="button" id="close-auth" class="icon-button" aria-label="Close">✕</button></div><p class="auth-copy">To view private folders, use a fine-grained token with Contents read access to simarchive-private. To upload or edit, use one with Contents read and write access. The token is kept in this page's memory and must be re-entered after refreshing or closing the page. Do not share it.</p><label class="auth-label" for="token">GitHub token</label><input id="token" type="password" autocomplete="off" required placeholder="Enter your GitHub token"><div class="dialog-footer"><a href="https://github.com/settings/personal-access-tokens/new" target="_blank" rel="noopener noreferrer">Create a fine-grained token ↗</a><button type="submit" class="primary-button">Connect</button></div></form></dialog>
 </body>
 </html>

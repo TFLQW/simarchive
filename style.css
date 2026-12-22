@@ -59,3 +59,7 @@ footer{border-color:#e2e8ef;color:#96a3b0}
 .folder-card-cover{background:#eaf2ff;color:#075ac6}.folder-card-label{color:#668ab6}.folder-card-open:hover .folder-card-cover{background:#dceaff}
 .storage-track div{background:#0868e8}
 .rename-input{min-width:0;width:100%;padding:4px 6px;border:1px solid #0868e8;border-radius:4px;background:#fff;color:#20344b;font:inherit;outline:2px solid #c9dcff}.folder-row>.rename-input{flex:1;margin:4px}.card-title strong[role="button"],.folder-card-title[role="button"]{cursor:text}.rename-input:focus{outline-color:#a9c9fa}
+.preview-loading{color:#c9d6e6;font-size:12px}
+.visibility-button{flex:none;border:0;border-radius:10px;padding:3px 7px;font-size:9px;font-weight:700}.visibility-button.is-private{background:#fdeedd;color:#8a4b08}.visibility-button.is-public{background:#e3f3e8;color:#1f6a3b}
+.readonly :is(.owner-note,.folder-menu,.card-delete,.notice,#upload-button,#new-folder,#empty-actions){display:none}.readonly .section-header{margin-top:40px}.readonly .card-title strong[role="button"],.readonly .folder-card-title[role="button"]{cursor:default}
+@media(min-width:701px){.sidebar{width:290px}}.folder-row .visibility-button{background:none;font-size:12px;padding:3px}.folder-row .folder-menu{padding:5px 4px}
