@@ -292,9 +292,8 @@ function render() {
     const hasChildren = folder.id === null
       ? folders.some((item) => item.parentId === null)
       : folders.some((item) => item.parentId === folder.id);
-    row.dataset.library = isPrivateId(folder.id) ? "private" : "public";
-    if (folder.id === null || folder.id === privateRoot) row.dataset.libraryRoot = "";
-    else if (privateUnlocked) enableFolderDrag(row, folder);
+    row.dataset.folderId = folder.id || "";
+    if (token && folder.id !== null && folder.id !== privateRoot) enableFolderDrag(row, folder);
     const collapseKey = folder.id === null ? rootTreeKey : folder.id;
     if (hasChildren) {
       const collapsed = collapsedFolders.has(collapseKey);
@@ -623,7 +622,7 @@ async function moveFile(file, folderId) {
 
 function enableFolderDrag(row, folder) {
   row.draggable = true;
-  row.title = isPrivateId(folder.id) ? "Drag onto All files or a public folder to make public" : "Drag onto Private to make private";
+  row.title = "Drag onto another folder, Private or All files to move this folder there";
   row.addEventListener("dragstart", (event) => {
     if (busy || row.querySelector(".rename-input")) { event.preventDefault(); return; }
     draggedFolder = folder;
@@ -637,12 +636,14 @@ function enableFolderDrag(row, folder) {
     clearDropHighlights();
   });
 }
-// The whole public or private part of the tree is one drop zone: a folder keeps its path and only switches library.
-function folderDropZone(event) {
-  if (!draggedFolder) return null;
-  const library = event.target.closest(".folder-row")?.dataset.library;
-  if (!library || (library === "private") === isPrivateId(draggedFolder.id)) return null;
-  return document.querySelector(`#folders .folder-row[data-library="${library}"][data-library-root]`);
+function movedFolderId(folder, parentId) { return parentId ? `${parentId}/${folder.name}` : folder.name; }
+// The row under the pointer is the new parent, unless that would change nothing or put a folder inside itself.
+function folderDropRow(event) {
+  const row = draggedFolder && event.target.closest(".folder-row");
+  if (!row) return null;
+  const parentId = row.dataset.folderId || null;
+  if (parentId === draggedFolder.id || parentId?.startsWith(`${draggedFolder.id}/`)) return null;
+  return movedFolderId(draggedFolder, parentId) === draggedFolder.id ? null : row;
 }
 function visibilityButton(folderId, onClick, fileName) {
   const hidden = isPrivateId(folderId);
@@ -664,16 +665,49 @@ function setFileVisibility(file) {
   const toPublic = isPrivateId(file.folderId);
   if (toPublic && file.folderId === privateRoot) { showError(new Error("Move this file into a folder inside Private before making it public.")); return; }
   if (busy || !requireToken() || !confirmVisibility(`"${file.name}"`, toPublic)) return;
-  return transfer((entry) => entry.path === file.path, [file], toPublic, file.name, `media/${file.folderId}/.folder`);
+  const destination = `media/${counterpartId(file.folderId)}/${file.name}`;
+  return transfer((entry) => entry.path === file.path, [file], toPublic, file.name, () => destination, `media/${file.folderId}/.folder`);
 }
-async function setFolderVisibility(folder) {
+// Only the chosen folder moves; its parent folders are not recreated on the other side.
+function setFolderVisibility(folder) { return moveFolder(folder, isPrivateId(folder.id) ? null : privateRoot); }
+async function moveFolder(folder, parentId) {
+  if (busy) { showError(new Error("Please wait for the current operation to finish.")); return; }
+  if (!requireToken()) return;
+  const newId = movedFolderId(folder, parentId);
+  const oldPrefix = `media/${folder.id}/`;
+  const newPrefix = `media/${newId}/`;
   const toPublic = isPrivateId(folder.id);
-  const inside = files.filter((file) => file.folderId === folder.id || file.folderId.startsWith(`${folder.id}/`));
-  if (busy || !requireToken() || !confirmVisibility(`folder "${folder.name}" with its subfolders and ${inside.length} file(s)`, toPublic)) return;
-  await transfer((entry) => entry.path.startsWith(`media/${folder.id}/`), inside, toPublic, folder.name);
+  const crossing = toPublic !== isPrivateId(newId);
+  const inside = files.filter((file) => file.path.startsWith(oldPrefix));
+  const label = `folder "${folder.name}" with its subfolders and ${inside.length} file(s)`;
+  if (crossing ? !confirmVisibility(label, toPublic) : !confirm(`Move ${label} to "${newId}"?`)) return;
+  const matches = (entry) => entry.path.startsWith(oldPrefix);
+  const target = (path) => newPrefix + path.slice(oldPrefix.length);
+  const checkDestination = () => {
+    if (tree.some((entry) => entry.type === "blob" && entry.path.startsWith(newPrefix) && entry.path !== `${newPrefix}.folder`)) throw new Error(`A folder "${newId}" already exists. Rename one of them first.`);
+  };
+  const followFolder = () => {
+    if (selectedFolder === folder.id || selectedFolder?.startsWith(`${folder.id}/`)) {
+      selectedFolder = newId + selectedFolder.slice(folder.id.length);
+      updateFolderUrl(selectedFolder, true);
+    }
+  };
+  if (crossing) return transfer(matches, inside, toPublic, folder.name, target, null, checkDestination, followFolder);
+  await mutate(async () => {
+    await refresh();
+    checkDestination();
+    const entries = tree.filter((entry) => entry.type === "blob" && matches(entry));
+    if (!entries.length) throw new Error("The folder no longer exists. Please try again.");
+    await commitChanges(entries.flatMap((entry) => [
+      { path: entry.path, mode: entry.mode, type: "blob", sha: null },
+      { path: target(entry.path), mode: entry.mode, type: "blob", sha: entry.sha }
+    ]), `Move folder ${folder.name}`);
+    followFolder();
+    showStatus(`Moved folder "${folder.name}" to "${newId}".`);
+  });
 }
 // Copies everything into the other repository in one commit, then removes the originals in one commit.
-function transfer(matches, expected, toPublic, label, keepMarker) {
+function transfer(matches, expected, toPublic, label, target, keepMarker, checkDestination, onMoved) {
   return mutate(async () => {
     await refresh();
     if (!toPublic && !privateHead) {
@@ -685,10 +719,7 @@ function transfer(matches, expected, toPublic, label, keepMarker) {
     if (!entries.length || shown.length !== expected.length || expected.some((file) => !entries.some((entry) => entry.path === file.path && entry.sha === file.sha))) {
       throw new Error("The content has changed or no longer exists. Please try again.");
     }
-    const target = (path) => {
-      const relative = path.slice("media/".length);
-      return `media/${toPublic ? relative.slice(privateRoot.length + 1) : `${privateRoot}/${relative}`}`;
-    };
+    checkDestination?.();
     const existing = new Set(tree.map((entry) => entry.path));
     const copies = entries.filter((entry) => !(entry.path.endsWith("/.folder") && existing.has(target(entry.path))));
     const conflict = copies.find((entry) => existing.has(target(entry.path)));
@@ -705,10 +736,7 @@ function transfer(matches, expected, toPublic, label, keepMarker) {
     if (keepMarker && !existing.has(keepMarker)) removals.push({ path: keepMarker, mode: "100644", type: "blob", content: "SimArchive folder\n" });
     try { await commitChanges(removals, `Remove ${label}`); }
     catch (error) { throw new Error(`The content was copied, but the original could not be removed, so both copies exist. ${error.message}`); }
-    if (!keepMarker && selectedFolder && entries.some((entry) => entry.path.startsWith(`media/${selectedFolder}/`))) {
-      selectedFolder = counterpartId(selectedFolder);
-      updateFolderUrl(selectedFolder, true);
-    }
+    onMoved?.();
     showStatus(`"${label}" is now ${toPublic ? "public (read-only for visitors)" : "private"}.`);
   });
 }
@@ -843,7 +871,7 @@ window.addEventListener("popstate", () => {
 $("#folders").addEventListener("dragover", (event) => {
   if (!draggedFolder) return;
   clearDropHighlights();
-  const zone = folderDropZone(event);
+  const zone = folderDropRow(event);
   if (!zone) return;
   event.preventDefault();
   event.dataTransfer.dropEffect = "move";
@@ -853,12 +881,14 @@ $("#folders").addEventListener("dragleave", (event) => {
   if (draggedFolder && !$("#folders").contains(event.relatedTarget)) clearDropHighlights();
 });
 $("#folders").addEventListener("drop", (event) => {
-  if (!folderDropZone(event)) return;
+  const row = folderDropRow(event);
+  if (!row) return;
   event.preventDefault();
+  const parentId = row.dataset.folderId || null;
   const folder = draggedFolder;
   draggedFolder = null;
   clearDropHighlights();
-  setTimeout(() => setFolderVisibility(folder), 0); // Let the drag finish before the confirmation opens.
+  setTimeout(() => moveFolder(folder, parentId), 0); // Let the drag finish before the confirmation opens.
 });
 const contentDropTarget = $(".content");
 contentDropTarget.addEventListener("dragover", (event) => {
