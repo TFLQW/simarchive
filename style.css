@@ -63,3 +63,4 @@ footer{border-color:#e2e8ef;color:#96a3b0}
 .visibility-button{flex:none;border:0;border-radius:10px;padding:3px 7px;font-size:9px;font-weight:700}.visibility-button.is-private{background:#fdeedd;color:#8a4b08}.visibility-button.is-public{background:#e3f3e8;color:#1f6a3b}
 .readonly :is(.owner-note,.folder-menu,.card-delete,.notice,#upload-button,#new-folder,#empty-actions){display:none}.readonly .section-header{margin-top:40px}.readonly .card-title strong[role="button"],.readonly .folder-card-title[role="button"]{cursor:default}
 @media(min-width:701px){.sidebar{width:290px}}.folder-row .visibility-button{background:none;font-size:12px;padding:3px}.folder-row .folder-menu{padding:5px 4px}
+.folder-row[draggable="true"] .folder-select{cursor:grab}.folder-row.dragging{opacity:.5}

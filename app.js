@@ -25,6 +25,7 @@ let selectedFolder = null;
 let previewFile = null;
 let busy = false;
 let draggedFile = null;
+let draggedFolder = null;
 const rootTreeKey = Symbol("root");
 const collapsedFolders = new Set();
 
@@ -246,7 +247,7 @@ function buildLibrary() {
   folders = [];
   function appendChildren(parentId) {
     const siblings = children.get(parentId) || [];
-    siblings.sort((a, b) => a.name.localeCompare(b.name, "en"));
+    siblings.sort((a, b) => (a.id === privateRoot) - (b.id === privateRoot) || a.name.localeCompare(b.name, "en"));
     for (const folder of siblings) {
       folders.push(folder);
       appendChildren(folder.id);
@@ -291,6 +292,9 @@ function render() {
     const hasChildren = folder.id === null
       ? folders.some((item) => item.parentId === null)
       : folders.some((item) => item.parentId === folder.id);
+    row.dataset.library = isPrivateId(folder.id) ? "private" : "public";
+    if (folder.id === null || folder.id === privateRoot) row.dataset.libraryRoot = "";
+    else if (privateUnlocked) enableFolderDrag(row, folder);
     const collapseKey = folder.id === null ? rootTreeKey : folder.id;
     if (hasChildren) {
       const collapsed = collapsedFolders.has(collapseKey);
@@ -617,6 +621,29 @@ async function moveFile(file, folderId) {
   });
 }
 
+function enableFolderDrag(row, folder) {
+  row.draggable = true;
+  row.title = isPrivateId(folder.id) ? "Drag onto All files or a public folder to make public" : "Drag onto Private to make private";
+  row.addEventListener("dragstart", (event) => {
+    if (busy || row.querySelector(".rename-input")) { event.preventDefault(); return; }
+    draggedFolder = folder;
+    event.dataTransfer.effectAllowed = "move";
+    event.dataTransfer.setData("text/plain", folder.name);
+    row.classList.add("dragging");
+  });
+  row.addEventListener("dragend", () => {
+    draggedFolder = null;
+    row.classList.remove("dragging");
+    clearDropHighlights();
+  });
+}
+// The whole public or private part of the tree is one drop zone: a folder keeps its path and only switches library.
+function folderDropZone(event) {
+  if (!draggedFolder) return null;
+  const library = event.target.closest(".folder-row")?.dataset.library;
+  if (!library || (library === "private") === isPrivateId(draggedFolder.id)) return null;
+  return document.querySelector(`#folders .folder-row[data-library="${library}"][data-library-root]`);
+}
 function visibilityButton(folderId, onClick, fileName) {
   const hidden = isPrivateId(folderId);
   const button = element("button", `visibility-button ${hidden ? "is-private" : "is-public"}`, fileName ? (hidden ? "Private" : "Public") : (hidden ? "🔒" : "🌐"));
@@ -812,6 +839,26 @@ window.addEventListener("popstate", () => {
     clearError();
   }
   render();
+});
+$("#folders").addEventListener("dragover", (event) => {
+  if (!draggedFolder) return;
+  clearDropHighlights();
+  const zone = folderDropZone(event);
+  if (!zone) return;
+  event.preventDefault();
+  event.dataTransfer.dropEffect = "move";
+  zone.classList.add("drop-target");
+});
+$("#folders").addEventListener("dragleave", (event) => {
+  if (draggedFolder && !$("#folders").contains(event.relatedTarget)) clearDropHighlights();
+});
+$("#folders").addEventListener("drop", (event) => {
+  if (!folderDropZone(event)) return;
+  event.preventDefault();
+  const folder = draggedFolder;
+  draggedFolder = null;
+  clearDropHighlights();
+  setTimeout(() => setFolderVisibility(folder), 0); // Let the drag finish before the confirmation opens.
 });
 const contentDropTarget = $(".content");
 contentDropTarget.addEventListener("dragover", (event) => {
